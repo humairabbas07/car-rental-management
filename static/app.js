@@ -80,6 +80,14 @@
     if (tab === "finance") loadFinance();
   }
 
+  function localTodayIso() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
   function openModal(modalId) {
     const el = $(modalId);
     if (!el.classList.contains("open")) {
@@ -102,7 +110,7 @@
       }
     });
     if (wasOpen && !fromPopState && history.state && history.state.modal) {
-      history.back();
+      history.replaceState({ page: "dashboard" }, "");
     }
   }
 
@@ -338,7 +346,7 @@
         })
       );
     }
-    items.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    items.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.id - a.id));
 
     if (!items.length) {
       ledgerEl.innerHTML = `<div class="empty-state"><div class="muted">No expenses or payments recorded in this period.</div></div>`;
@@ -527,7 +535,7 @@
     $("custSendTime").value = isEdit ? customer.send_time : "09:00";
     $("custDayOfMonth").value = isEdit ? customer.day_of_month : 1;
     $("custIntervalDays").value = isEdit ? customer.interval_days : 7;
-    $("custAnchorDate").value = isEdit ? customer.anchor_date : new Date().toISOString().slice(0, 10);
+    $("custAnchorDate").value = isEdit ? customer.anchor_date : localTodayIso();
     $("custTimezone").value = isEdit
       ? customer.timezone
       : state.settings.timezone || "Australia/Sydney";
@@ -543,7 +551,7 @@
     $("expRego").value = rego;
     $("expCarModel").value = carModel;
     $("expAmount").value = "";
-    $("expDate").value = new Date().toISOString().slice(0, 10);
+    $("expDate").value = localTodayIso();
     $("expDesc").value = "";
     openModal("expenseModal");
   }
@@ -561,7 +569,7 @@
     $("payRego").value = rego;
     $("payCarModel").value = carModel;
     $("payAmount").value = "";
-    $("payDate").value = new Date().toISOString().slice(0, 10);
+    $("payDate").value = localTodayIso();
     $("payNotes").value = "";
     openModal("paymentModal");
   }

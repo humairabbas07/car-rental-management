@@ -1,5 +1,6 @@
 import hmac
 import os
+import re
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional
@@ -152,13 +153,13 @@ def _validate_and_prepare_customer(
         payload.get("send_time") if "send_time" in payload else (existing or {}).get("send_time", "09:00")
     ).strip()
     day_of_week = int(
-        payload.get("day_of_week") if "day_of_week" in payload else (existing or {}).get("day_of_week", 4)
+        (payload.get("day_of_week") if "day_of_week" in payload else (existing or {}).get("day_of_week", 4)) or 0
     )
     day_of_month = int(
-        payload.get("day_of_month") if "day_of_month" in payload else (existing or {}).get("day_of_month", 1)
+        (payload.get("day_of_month") if "day_of_month" in payload else (existing or {}).get("day_of_month", 1)) or 1
     )
     interval_days = int(
-        payload.get("interval_days") if "interval_days" in payload else (existing or {}).get("interval_days", 7)
+        (payload.get("interval_days") if "interval_days" in payload else (existing or {}).get("interval_days", 7)) or 7
     )
     if interval_days < 1:
         raise ValueError("Custom interval days must be at least 1.")
@@ -260,7 +261,10 @@ def login() -> Any:
         if hmac.compare_digest(submitted, pw):
             session.permanent = True
             session["authenticated"] = True
-            return redirect(request.args.get("next") or url_for("main.index"))
+            next_url = (request.args.get("next") or "").strip()
+            if not (next_url.startswith("/") and not next_url.startswith("//")):
+                next_url = url_for("main.index")
+            return redirect(next_url)
         error = "Incorrect PIN / password."
     resp = make_response(render_template("login.html", error=error))
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -480,11 +484,18 @@ def api_customer_mark_paid(customer_id: int) -> Any:
     updated = db.update_customer(customer_id, updates, db_path=db_path)
     assert updated is not None
     payload = request.get_json(silent=True) or {}
-    paid_amount = float(payload.get("amount") if payload.get("amount") is not None else existing["rent_amount"])
+    raw_amt = payload.get("amount")
+    try:
+        paid_amount = float(raw_amt if raw_amt not in (None, "") else existing["rent_amount"])
+    except (TypeError, ValueError):
+        return jsonify({"error": "Payment amount must be a valid number."}), 400
+    if paid_amount < 0:
+        return jsonify({"error": "Payment amount cannot be negative."}), 400
     tz_name = existing.get("timezone") or settings.get("timezone") or DEFAULT_TIMEZONE
     local_today = datetime.now(pytz.timezone(tz_name)).date().isoformat()
     payment_date = (payload.get("payment_date") or local_today).strip()
 
+    contact_label = existing["phone"] or existing.get("whatsapp_group_name") or "WhatsApp Group"
     db.add_rent_payment(
         {
             "customer_id": customer_id,
@@ -500,7 +511,7 @@ def api_customer_mark_paid(customer_id: int) -> Any:
     db.add_message_log(
         customer_id=customer_id,
         customer_name=existing["name"],
-        phone=existing["phone"],
+        phone=contact_label,
         provider="manual_payment",
         trigger_type="mark_paid",
         message_body=f"Marked {format_amount(paid_amount, existing['currency'])} paid; advanced next reminder.",
@@ -530,10 +541,11 @@ def api_customer_mark_sent(customer_id: int) -> Any:
         db_path=db_path,
     )
     assert updated is not None
+    contact_label = existing["phone"] or existing.get("whatsapp_group_name") or "WhatsApp Group"
     db.add_message_log(
         customer_id=customer_id,
         customer_name=existing["name"],
-        phone=existing["phone"],
+        phone=contact_label,
         provider="whatsapp_app",
         trigger_type="manual_1tap",
         message_body=render_message(existing, settings),
@@ -580,12 +592,12 @@ def api_preview_message() -> Any:
     next_run = None
     try:
         next_run = compute_next_run_utc(
-            frequency=payload.get("frequency", "weekly"),
-            send_time=payload.get("send_time", "09:00"),
-            day_of_week=int(payload.get("day_of_week", 4)),
-            day_of_month=int(payload.get("day_of_month", 1)),
-            interval_days=int(payload.get("interval_days", 7)),
-            anchor_date=payload.get("anchor_date", ""),
+            frequency=payload.get("frequency") or "weekly",
+            send_time=payload.get("send_time") or "09:00",
+            day_of_week=int(payload.get("day_of_week") if payload.get("day_of_week") not in (None, "") else 4),
+            day_of_month=int(payload.get("day_of_month") or 1),
+            interval_days=int(payload.get("interval_days") or 7),
+            anchor_date=payload.get("anchor_date") or "",
             timezone_name=tz_name,
         )
     except Exception:
@@ -709,7 +721,8 @@ def api_finance() -> Any:
     def ensure_car(rego: str, car_model: str) -> Dict[str, Any]:
         norm_rego = (rego or "").strip().upper()
         norm_model = (car_model or "").strip()
-        key = norm_rego or norm_model.upper() or "UNASSIGNED"
+        rego_key = re.sub(r"\s+", "", norm_rego)
+        key = rego_key or norm_model.upper() or "UNASSIGNED"
         if key not in cars:
             cars[key] = {
                 "key": key,
@@ -721,8 +734,11 @@ def api_finance() -> Any:
                 "payment_count": 0,
                 "expense_count": 0,
             }
-        elif norm_model and cars[key]["car_model"] in ("Unassigned Vehicle", norm_rego):
-            cars[key]["car_model"] = norm_model
+        else:
+            if norm_rego and not cars[key]["rego"]:
+                cars[key]["rego"] = norm_rego
+            if norm_model and cars[key]["car_model"] in ("Unassigned Vehicle", norm_rego):
+                cars[key]["car_model"] = norm_model
         return cars[key]
 
     for c in customers:
@@ -890,7 +906,10 @@ def api_logs() -> Any:
     db_path = _db_path()
     settings = db.get_all_settings(db_path=db_path, mask_secrets=False)
     tz_name = settings.get("timezone") or DEFAULT_TIMEZONE
-    limit = min(200, max(1, int(request.args.get("limit", 50))))
+    try:
+        limit = min(200, max(1, int(request.args.get("limit", 50))))
+    except (TypeError, ValueError):
+        limit = 50
     status_filter = request.args.get("status") or None
     logs = db.list_message_logs(limit=limit, status_filter=status_filter, db_path=db_path)
     for log in logs:

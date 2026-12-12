@@ -118,6 +118,12 @@ def send_via_meta_cloud(
             provider="meta_cloud",
             error="Meta WhatsApp Cloud API credentials are missing (Phone Number ID or Access Token).",
         )
+    if not (phone or "").strip():
+        return SendResult(
+            success=False,
+            provider="meta_cloud",
+            error="Customer phone number is missing.",
+        )
 
     to_digits = phone.lstrip("+")
     url = f"https://graph.facebook.com/{api_version}/{phone_number_id}/messages"
@@ -187,6 +193,12 @@ def send_via_twilio(phone: str, message: str, settings: Dict[str, Any]) -> SendR
             success=False,
             provider="twilio",
             error="Twilio WhatsApp credentials are missing (Account SID, Auth Token, or From number).",
+        )
+    if not (phone or "").strip():
+        return SendResult(
+            success=False,
+            provider="twilio",
+            error="Customer phone number is missing.",
         )
 
     if not from_number.startswith("whatsapp:"):

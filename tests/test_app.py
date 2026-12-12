@@ -414,3 +414,78 @@ def test_car_expenses_vs_rent_revenue_finance(client):
     assert fin["summary"]["net_profit"] == 180.0
     assert fin["cars"][0]["rego"] == "COR111"
     assert fin["cars"][0]["net_profit"] == 180.0
+
+    # Delete expense updates net profit cleanly
+    exp_id = exp_res.get_json()["expense"]["id"]
+    assert test_client.delete(f"/api/expenses/{exp_id}").status_code == 200
+    assert test_client.get("/api/finance").get_json()["summary"]["net_profit"] == 300.0
+
+
+def test_qa_edge_cases(tmp_path):
+    db_file = str(tmp_path / "qa.db")
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": db_file,
+            "START_SCHEDULER": False,
+            "APP_PASSWORD": "pin1",
+        }
+    )
+    with app.test_client() as tc:
+        # Open redirect protection on /login?next=...
+        r = tc.post("/login?next=https://evil.example.com", data={"password": "pin1"}, follow_redirects=False)
+        assert r.status_code == 302
+        assert r.headers["Location"].endswith("/")
+
+        # Group without group name/link should fail 400
+        bad_grp = tc.post(
+            "/api/customers",
+            json={"name": "Missing Group", "send_target": "group", "rent_amount": 200},
+        )
+        assert bad_grp.status_code == 400
+
+        # Group with spaces in rego + empty phone succeeds and mark-paid/mark-sent work
+        grp = tc.post(
+            "/api/customers",
+            json={
+                "name": "Group Driver",
+                "phone": "",
+                "car_model": "Camry",
+                "rego": "ABC 123",
+                "rent_amount": 250,
+                "send_target": "group",
+                "whatsapp_group_name": "Camry Group",
+            },
+        )
+        assert grp.status_code == 201
+        gid = grp.get_json()["customer"]["id"]
+        assert tc.post(f"/api/customers/{gid}/mark-sent").status_code == 200
+        assert tc.post(f"/api/customers/{gid}/mark-paid", json={"amount": ""}).status_code == 200
+
+        # Expense with "ABC123" (no space) merges into same car bucket as "ABC 123"
+        assert (
+            tc.post(
+                "/api/expenses",
+                json={"rego": "ABC123", "category": "Rego", "amount": 50, "expense_date": "2026-12-12"},
+            ).status_code
+            == 201
+        )
+        fin = tc.get("/api/finance?period=all").get_json()
+        assert len(fin["cars"]) == 1
+        assert fin["cars"][0]["revenue"] == 250.0
+        assert fin["cars"][0]["expenses"] == 50.0
+        assert fin["cars"][0]["net_profit"] == 200.0
+
+        # Preview with empty numeric strings & logs with invalid limit do not 500
+        prev = tc.post(
+            "/api/preview-message",
+            json={"frequency": "monthly", "day_of_month": "", "interval_days": ""},
+        )
+        assert prev.status_code == 200
+        assert tc.get("/api/logs?limit=bad").status_code == 200
+
+    # Providers fail cleanly when phone is empty
+    res_meta = send_whatsapp_message("", "hi", {"provider": "meta_cloud", "meta_phone_number_id": "1", "meta_access_token": "t"})
+    assert res_meta.success is False
+    res_twilio = send_whatsapp_message("", "hi", {"provider": "twilio", "twilio_account_sid": "s", "twilio_auth_token": "t", "twilio_whatsapp_from": "+1"})
+    assert res_twilio.success is False
