@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: rental-whatsapp-reminders
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: CRON_SECRET
+        generateValue: true
+      - key: FLASK_SECRET_KEY
+        generateValue: true
+      - key: DEFAULT_TIMEZONE
+        value: Australia/Sydney
+      - key: WHATSAPP_PROVIDER
+        value: ntfy
+      - key: START_SCHEDULER
+        value: "true"

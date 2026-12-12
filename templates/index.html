@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#10b981" />
+  <title>AU Car Rent · WhatsApp Reminders</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="toast" class="toast"></div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">🚗</div>
+        <div>
+          <h1 id="headerBusinessName">{{ settings.business_name }}</h1>
+          <small id="headerProviderBadge">Provider: {{ settings.provider }}</small>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-primary btn-sm" id="topAddBtn">+ Add Customer</button>
+        {% if password_protected %}
+          <a href="/logout" class="btn btn-sm">Lock</a>
+        {% endif %}
+      </div>
+    </header>
+
+    <nav class="desktop-nav">
+      <button class="nav-pill active" data-tab="rentals">Rentals</button>
+      <button class="nav-pill" data-tab="logs">Message Log</button>
+      <button class="nav-pill" data-tab="settings">WhatsApp & Settings</button>
+    </nav>
+
+    <div id="modeBanner" class="banner hidden"></div>
+
+    <!-- TAB: RENTALS -->
+    <section id="tab-rentals">
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Active Rentals</div>
+          <div class="stat-value" id="statActive">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Due Within 24h</div>
+          <div class="stat-value" id="statDueSoon">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Weekly Rent Roll</div>
+          <div class="stat-value" id="statWeeklyTotal">$0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Sent / Failed (Recent)</div>
+          <div class="stat-value" id="statSentFailed">0 / 0</div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <input id="searchInput" class="search-input" type="search" placeholder="Search name, phone, car or rego..." />
+        <div class="filter-row">
+          <button class="chip active" data-filter="all">All</button>
+          <button class="chip" data-filter="due" id="dueFilterChip">Due Now</button>
+          <button class="chip" data-filter="active">Active</button>
+          <button class="chip" data-filter="paused">Paused</button>
+        </div>
+      </div>
+
+      <div id="customersList" class="cards-list"></div>
+    </section>
+
+    <!-- TAB: LOGS -->
+    <section id="tab-logs" class="hidden">
+      <div class="toolbar">
+        <div class="filter-row">
+          <button class="chip active" data-log-filter="">All</button>
+          <button class="chip" data-log-filter="sent">Sent</button>
+          <button class="chip" data-log-filter="notified">Notified</button>
+          <button class="chip" data-log-filter="simulated">Simulated</button>
+          <button class="chip" data-log-filter="paid">Paid</button>
+          <button class="chip" data-log-filter="failed">Failed</button>
+        </div>
+        <button class="btn btn-sm" id="runDueCheckBtn">Run Due Check Now</button>
+      </div>
+      <div id="logsList" class="cards-list"></div>
+    </section>
+
+    <!-- TAB: SETTINGS -->
+    <section id="tab-settings" class="hidden">
+      <form id="settingsForm" class="form-grid">
+        <div class="panel">
+          <h2>Business & Payment Details</h2>
+          <div class="form-grid two-col">
+            <label class="field">
+              <span>Business Name</span>
+              <input name="business_name" id="setBusinessName" placeholder="e.g. Sydney Fleet Rentals" />
+            </label>
+            <label class="field">
+              <span>Default Australian Timezone</span>
+              <select name="timezone" id="setTimezone">
+                {% for tz_val, tz_label in timezones %}
+                  <option value="{{ tz_val }}">{{ tz_label }}</option>
+                {% endfor %}
+              </select>
+            </label>
+          </div>
+          <label class="field" style="margin-top:12px">
+            <span>Payment Details (PayID / BSB & Account)</span>
+            <textarea name="pay_details" id="setPayDetails" rows="2" placeholder="PayID: 0412 345 678 · Ref: Your Name or Rego"></textarea>
+          </label>
+          <div class="field" style="margin-top:12px">
+            <span>Default WhatsApp Reminder Template</span>
+            <div class="token-chips" id="templateTokens">
+              <button type="button" class="token-chip" data-token="{first_name}">{first_name}</button>
+              <button type="button" class="token-chip" data-token="{name}">{name}</button>
+              <button type="button" class="token-chip" data-token="{amount}">{amount}</button>
+              <button type="button" class="token-chip" data-token="{car}">{car}</button>
+              <button type="button" class="token-chip" data-token="{due_date}">{due_date}</button>
+              <button type="button" class="token-chip" data-token="{pay_details}">{pay_details}</button>
+              <button type="button" class="token-chip" data-token="{business_name}">{business_name}</button>
+            </div>
+            <textarea name="default_template" id="setDefaultTemplate" rows="4"></textarea>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>WhatsApp &amp; Mobile Alert Mode</h2>
+          <label class="field">
+            <span>Active Scheduled Action</span>
+            <select name="provider" id="setProvider">
+              <option value="ntfy">Free Mobile Push Alert (ntfy.sh) + 1-Tap WhatsApp ($0/mo)</option>
+              <option value="dry_run">Dry-Run / Simulation (Logs only + 1-Tap WhatsApp)</option>
+              <option value="meta_cloud">Meta WhatsApp Cloud API (Official 24/7 Auto-Send)</option>
+              <option value="twilio">Twilio WhatsApp API (Official 24/7 Auto-Send)</option>
+            </select>
+            <small>In Free Mobile Push Alert mode, your phone gets a push notification whenever rent is due — tap it to open WhatsApp pre-filled, or use Meta/Twilio for hands-off sending.</small>
+          </label>
+
+          <div id="ntfyConfigBox" class="form-grid" style="margin-top:14px">
+            <div class="panel" style="margin-bottom:0;background:var(--bg)">
+              <div style="font-size:13px;line-height:1.5;color:#cbd5e1">
+                <strong>2-Step Phone Setup (Free):</strong><br/>
+                1. Install the free <strong>ntfy</strong> app on iPhone or Android.<br/>
+                2. Enter a secret topic name below, subscribe to that exact topic in the ntfy app, and tap <em>Save Settings</em>.
+              </div>
+            </div>
+            <div class="form-grid two-col">
+              <label class="field">
+                <span>Secret ntfy Topic *</span>
+                <div style="display:flex;gap:8px">
+                  <input name="ntfy_topic" id="setNtfyTopic" placeholder="e.g. aus-rent-a8f3k2" />
+                  <button type="button" class="btn btn-sm" id="genTopicBtn">Generate</button>
+                </div>
+              </label>
+              <label class="field">
+                <span>ntfy Server</span>
+                <input name="ntfy_server" id="setNtfyServer" placeholder="https://ntfy.sh" />
+              </label>
+            </div>
+            <div class="form-grid two-col">
+              <label class="field">
+                <span>Dashboard URL (for tap-to-open from notification)</span>
+                <input name="ntfy_app_url" id="setNtfyAppUrl" placeholder="https://your-app.onrender.com" />
+              </label>
+              <label class="field">
+                <span>ntfy Access Token (Optional, private servers only)</span>
+                <input type="password" name="ntfy_token" id="setNtfyToken" placeholder="Leave blank for ntfy.sh" />
+              </label>
+            </div>
+            <div>
+              <button type="button" id="testNtfyBtn" class="btn btn-sm">Send Test Push to Phone</button>
+            </div>
+          </div>
+
+          <div id="metaConfigBox" class="form-grid" style="margin-top:14px">
+            <div class="form-grid two-col">
+              <label class="field">
+                <span>Meta Phone Number ID</span>
+                <input name="meta_phone_number_id" id="setMetaPhoneId" placeholder="e.g. 123456789012345" />
+              </label>
+              <label class="field">
+                <span>Meta Access Token</span>
+                <input type="password" name="meta_access_token" id="setMetaToken" placeholder="Paste permanent token" />
+              </label>
+            </div>
+            <div class="form-grid two-col">
+              <label class="field">
+                <span>Use Approved Meta Template?</span>
+                <select name="meta_use_template" id="setMetaUseTemplate">
+                  <option value="false">No — Send free-form text (within 24h window)</option>
+                  <option value="true">Yes — Send Meta Template (for cold weekly reminders)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Meta Template Name & Language</span>
+                <div style="display:flex;gap:8px">
+                  <input name="meta_template_name" id="setMetaTemplateName" placeholder="rent_reminder" />
+                  <input name="meta_template_lang" id="setMetaTemplateLang" placeholder="en_AU" style="max-width:110px" />
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div id="twilioConfigBox" class="form-grid" style="margin-top:14px">
+            <div class="form-grid two-col">
+              <label class="field">
+                <span>Twilio Account SID</span>
+                <input name="twilio_account_sid" id="setTwilioSid" placeholder="ACxxxxxxxx..." />
+              </label>
+              <label class="field">
+                <span>Twilio Auth Token</span>
+                <input type="password" name="twilio_auth_token" id="setTwilioToken" placeholder="Paste Twilio Auth Token" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Twilio WhatsApp From Number</span>
+              <input name="twilio_whatsapp_from" id="setTwilioFrom" placeholder="whatsapp:+14155238886" />
+            </label>
+          </div>
+
+          <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">
+            <button type="submit" class="btn btn-primary">Save Settings</button>
+          </div>
+        </div>
+      </form>
+
+      <div class="panel">
+        <h2>Test Your WhatsApp Setup</h2>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <input id="testPhoneInput" placeholder="Enter your AU mobile (e.g. 0412 345 678)" style="flex:1;min-width:200px" />
+          <button type="button" id="testSendBtn" class="btn btn-whatsapp">Send Test Message</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- MOBILE BOTTOM NAVIGATION -->
+  <nav class="bottom-nav">
+    <button class="active" data-tab="rentals">
+      <span class="nav-ico">🚗</span>
+      <span>Rentals</span>
+    </button>
+    <button id="mobileAddBtn" type="button">
+      <span class="nav-ico">➕</span>
+      <span>Add</span>
+    </button>
+    <button data-tab="logs">
+      <span class="nav-ico">📜</span>
+      <span>Logs</span>
+    </button>
+    <button data-tab="settings">
+      <span class="nav-ico">⚙️</span>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <!-- ADD / EDIT CUSTOMER MODAL -->
+  <div id="customerModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="modalTitle">Add Rental Customer</h2>
+        <button type="button" class="btn btn-sm" id="closeModalBtn">Close</button>
+      </div>
+      <form id="customerForm" class="form-grid">
+        <input type="hidden" id="custId" />
+        <div class="form-grid two-col">
+          <label class="field">
+            <span>Customer Name *</span>
+            <input id="custName" required placeholder="e.g. Liam Taylor" />
+          </label>
+          <label class="field">
+            <span>WhatsApp Phone (AU) *</span>
+            <input id="custPhone" required placeholder="e.g. 0412 345 678" />
+            <small>Auto-formats 04xx to +614xx</small>
+          </label>
+        </div>
+
+        <div class="form-grid two-col">
+          <label class="field">
+            <span>Car Model</span>
+            <input id="custCar" placeholder="e.g. Toyota Camry Hybrid" />
+          </label>
+          <label class="field">
+            <span>Rego</span>
+            <input id="custRego" placeholder="e.g. ABC123" />
+          </label>
+        </div>
+
+        <div class="form-grid two-col">
+          <label class="field">
+            <span>Rent Amount (AUD $) *</span>
+            <input id="custAmount" type="number" step="0.01" min="0" required placeholder="280" />
+          </label>
+          <label class="field">
+            <span>Reminder Frequency</span>
+            <select id="custFrequency">
+              <option value="weekly">Weekly</option>
+              <option value="fortnightly">Fortnightly (Every 2 Weeks)</option>
+              <option value="monthly">Monthly</option>
+              <option value="every_n_days">Every N Days (Custom)</option>
+              <option value="once">One-Time Reminder</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="weeklyOptions" class="field">
+          <span>Day of Week</span>
+          <div class="weekday-picker" id="weekdayPicker">
+            <button type="button" class="day-btn" data-dow="0">Mon</button>
+            <button type="button" class="day-btn" data-dow="1">Tue</button>
+            <button type="button" class="day-btn" data-dow="2">Wed</button>
+            <button type="button" class="day-btn" data-dow="3">Thu</button>
+            <button type="button" class="day-btn active" data-dow="4">Fri</button>
+            <button type="button" class="day-btn" data-dow="5">Sat</button>
+            <button type="button" class="day-btn" data-dow="6">Sun</button>
+          </div>
+        </div>
+
+        <div id="monthlyOptions" class="field hidden">
+          <span>Day of Month (1–31)</span>
+          <input id="custDayOfMonth" type="number" min="1" max="31" value="1" />
+        </div>
+
+        <div id="intervalOptions" class="field hidden">
+          <span>Repeat Every How Many Days?</span>
+          <input id="custIntervalDays" type="number" min="1" max="365" value="7" />
+        </div>
+
+        <div id="anchorOptions" class="field hidden">
+          <span id="anchorLabel">Start / Target Date</span>
+          <input id="custAnchorDate" type="date" />
+        </div>
+
+        <div class="form-grid two-col">
+          <label class="field">
+            <span>Send Time</span>
+            <input id="custSendTime" type="time" value="09:00" required />
+          </label>
+          <label class="field">
+            <span>Timezone</span>
+            <select id="custTimezone">
+              {% for tz_val, tz_label in timezones %}
+                <option value="{{ tz_val }}">{{ tz_label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Custom Message (Optional — overrides global template)</span>
+          <textarea id="custCustomMessage" rows="3" placeholder="Leave blank to use your default template..."></textarea>
+        </label>
+
+        <div class="field">
+          <span>Live Message Preview · <small id="previewNextRun">Calculating next run...</small></span>
+          <div id="livePreviewBox" class="preview-box"></div>
+        </div>
+
+        <div style="display:flex;gap:10px;margin-top:4px">
+          <button type="submit" class="btn btn-primary btn-block" id="saveCustomerBtn">Save Customer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Sign In · Rent Reminders</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body class="login-body">
+  <div class="login-card">
+    <div class="brand-badge">🚗 Rent Reminders</div>
+    <h1>Owner Sign In</h1>
+    <p class="muted">Enter your dashboard PIN or password to manage customer rent reminders.</p>
+    {% if error %}
+      <div class="alert alert-error">{{ error }}</div>
+    {% endif %}
+    <form method="POST">
+      <label class="field">
+        <span>PIN / Password</span>
+        <input type="password" name="password" placeholder="Enter PIN or password" autofocus required />
+      </label>
+      <button type="submit" class="btn btn-primary btn-block">Unlock Dashboard</button>
+    </form>
+  </div>
+</body>
+</html>
