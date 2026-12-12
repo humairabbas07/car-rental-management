@@ -1,0 +1,25 @@
+name: Rent Reminders Cron Tick
+
+on:
+  schedule:
+    # Runs every hour (uses ~15 CU-hours/month on Neon and 720 mins/month on GitHub Actions)
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger /api/cron/tick
+        env:
+          APP_URL: ${{ vars.APP_URL || 'https://car-rental-management-ten.vercel.app' }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET is not set in GitHub Repository Secrets yet. Skipping."
+            exit 0
+          fi
+          curl --fail --show-error --silent -X POST \
+            -H "X-Cron-Secret: $CRON_SECRET" \
+            "$APP_URL/api/cron/tick"
+          echo ""
