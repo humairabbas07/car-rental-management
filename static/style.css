@@ -442,6 +442,29 @@ textarea { resize: vertical; min-height: 90px; }
 .pl-bar-rev { background: var(--primary); height: 100%; }
 .pl-bar-exp { background: var(--red); height: 100%; }
 
+.segmented-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.seg-btn {
+  padding: 11px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  background: var(--primary);
+  color: #052e16;
+  border-color: var(--primary);
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;

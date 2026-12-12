@@ -187,13 +187,11 @@
           c.last_status && c.last_status.startsWith("failed")
             ? `<span class="badge failed">LAST SEND FAILED</span>`
             : "";
-        const target = c.send_target || "individual";
+        const target = c.send_target === "group" ? "group" : "individual";
         const targetLabel =
           target === "group"
             ? `GROUP${c.whatsapp_group_name ? `: ${c.whatsapp_group_name}` : ""}`
-            : target === "both"
-              ? `INDIVIDUAL + GROUP${c.whatsapp_group_name ? ` (${c.whatsapp_group_name})` : ""}`
-              : "INDIVIDUAL";
+            : "INDIVIDUAL";
         const targetBadge = `<span class="badge">${escapeHtml(targetLabel)}</span>`;
 
         const licenceLine = c.driver_licence
@@ -203,14 +201,13 @@
           : "";
 
         const actionButtons = [];
-        if (target === "individual" || target === "both") {
-          actionButtons.push(
-            `<a class="btn btn-whatsapp" href="${escapeHtml(c.wa_me_url)}" target="_blank" rel="noopener">Open in WhatsApp</a>`
-          );
-        }
-        if (target === "group" || target === "both") {
+        if (target === "group") {
           actionButtons.push(
             `<button class="btn btn-group" type="button" data-action="share_group" data-id="${c.id}">Share to Group</button>`
+          );
+        } else {
+          actionButtons.push(
+            `<a class="btn btn-whatsapp" href="${escapeHtml(c.wa_me_url)}" target="_blank" rel="noopener">Open in WhatsApp</a>`
           );
         }
         if (c.pending_manual_send) {
@@ -226,12 +223,17 @@
           `<button class="btn btn-primary" type="button" data-action="paid" data-id="${c.id}">Mark Paid</button>`
         );
 
+        const contactSub =
+          target === "group"
+            ? c.whatsapp_group_name || c.phone || "WhatsApp Group"
+            : c.phone;
+
         return `
           <article class="customer-card ${c.is_due_soon ? "due-soon" : ""} ${c.status === "paused" ? "paused" : ""}">
             <div class="card-top">
               <div>
                 <h3 class="customer-name">${escapeHtml(c.name)}</h3>
-                <div class="customer-sub">${escapeHtml(carText)} · ${escapeHtml(c.phone)}</div>
+                <div class="customer-sub">${escapeHtml(carText)} · ${escapeHtml(contactSub)}</div>
               </div>
               <div class="amount-pill">${escapeHtml(c.amount_formatted)}</div>
             </div>
@@ -460,9 +462,17 @@
     $("anchorLabel").textContent = freq === "once" ? "Send Date" : "Start / Anchor Date";
   }
 
-  function updateTargetUI() {
-    const target = $("custSendTarget").value;
-    $("groupOptions").classList.toggle("hidden", target === "individual");
+  function selectSendTarget(target) {
+    const t = target === "group" ? "group" : "individual";
+    $("custSendTarget").value = t;
+    document.querySelectorAll("#targetToggle .seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.target === t);
+    });
+    const isGroup = t === "group";
+    $("groupOptions").classList.toggle("hidden", !isGroup);
+    $("custPhone").required = !isGroup;
+    $("custPhoneLabel").textContent = isGroup ? "WhatsApp Phone (Optional)" : "WhatsApp Phone (AU) *";
+    $("custGroupName").required = isGroup;
   }
 
   function selectWeekday(dow) {
@@ -511,7 +521,6 @@
     $("custCar").value = isEdit ? customer.car_model : "";
     $("custRego").value = isEdit ? customer.rego : "";
     $("custAmount").value = isEdit ? customer.rent_amount : "";
-    $("custSendTarget").value = isEdit ? customer.send_target || "individual" : "individual";
     $("custGroupName").value = isEdit ? customer.whatsapp_group_name || "" : "";
     $("custGroupLink").value = isEdit ? customer.whatsapp_group_link || "" : "";
     $("custFrequency").value = isEdit ? customer.frequency : "weekly";
@@ -525,7 +534,7 @@
     $("custCustomMessage").value = isEdit ? customer.custom_message : "";
     selectWeekday(isEdit ? customer.day_of_week : 4);
     updateFrequencyUI();
-    updateTargetUI();
+    selectSendTarget(isEdit && customer.send_target === "group" ? "group" : "individual");
     openModal("customerModal");
     refreshPreview();
   }
@@ -768,7 +777,9 @@
       });
     });
 
-    $("custSendTarget").addEventListener("change", updateTargetUI);
+    document.querySelectorAll("#targetToggle .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => selectSendTarget(btn.dataset.target));
+    });
 
     [
       "custName",

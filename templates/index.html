@@ -319,13 +319,34 @@
       </div>
       <form id="customerForm" class="form-grid">
         <input type="hidden" id="custId" />
+        <input type="hidden" id="custSendTarget" value="individual" />
+
+        <div class="field">
+          <span>Reminder Type *</span>
+          <div class="segmented-toggle" id="targetToggle">
+            <button type="button" class="seg-btn active" data-target="individual">👤 Individual</button>
+            <button type="button" class="seg-btn" data-target="group">👥 WhatsApp Group</button>
+          </div>
+        </div>
+
+        <div id="groupOptions" class="form-grid two-col hidden">
+          <label class="field">
+            <span>WhatsApp Group Name *</span>
+            <input id="custGroupName" placeholder="e.g. Camry ABC123 Group" />
+          </label>
+          <label class="field">
+            <span>Group Invite Link (Optional)</span>
+            <input id="custGroupLink" type="url" placeholder="https://chat.whatsapp.com/..." />
+          </label>
+        </div>
+
         <div class="form-grid two-col">
           <label class="field">
             <span>Customer Name *</span>
             <input id="custName" required placeholder="e.g. Liam Taylor" />
           </label>
           <label class="field">
-            <span>WhatsApp Phone (AU) *</span>
+            <span id="custPhoneLabel">WhatsApp Phone (AU) *</span>
             <input id="custPhone" required placeholder="e.g. 0412 345 678" />
             <small>Auto-formats 04xx to +614xx</small>
           </label>
@@ -353,31 +374,10 @@
           </label>
         </div>
 
-        <div class="form-grid two-col">
-          <label class="field">
-            <span>Rent Amount (AUD $) *</span>
-            <input id="custAmount" type="number" step="0.01" min="0" required placeholder="280" />
-          </label>
-          <label class="field">
-            <span>Send Reminder To</span>
-            <select id="custSendTarget">
-              <option value="individual">Individual WhatsApp Only</option>
-              <option value="group">WhatsApp Group Only</option>
-              <option value="both">Both (Individual + Group)</option>
-            </select>
-          </label>
-        </div>
-
-        <div id="groupOptions" class="form-grid two-col hidden">
-          <label class="field">
-            <span>WhatsApp Group Name</span>
-            <input id="custGroupName" placeholder="e.g. Camry ABC123 Group" />
-          </label>
-          <label class="field">
-            <span>Group Invite Link (Optional)</span>
-            <input id="custGroupLink" type="url" placeholder="https://chat.whatsapp.com/..." />
-          </label>
-        </div>
+        <label class="field">
+          <span>Rent Amount (AUD $) *</span>
+          <input id="custAmount" type="number" step="0.01" min="0" required placeholder="280" />
+        </label>
 
         <div class="form-grid two-col">
           <label class="field">

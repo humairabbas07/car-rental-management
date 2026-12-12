@@ -95,12 +95,14 @@ def _enrich_customer(customer: Dict[str, Any], settings: Dict[str, Any]) -> Dict
         if customer.get("last_paid_at")
         else "—"
     )
+    phone_val = customer.get("phone") or ""
     enriched["schedule_label"] = describe_schedule(customer)
     enriched["rendered_message"] = rendered
-    enriched["wa_me_url"] = build_wa_me_url(customer.get("phone", ""), rendered)
+    enriched["wa_me_url"] = build_wa_me_url(phone_val, rendered) if phone_val else ""
     enriched["pending_manual_send"] = bool(customer.get("pending_manual_send"))
     enriched["is_due_soon"] = due_soon or enriched["pending_manual_send"]
-    enriched["send_target"] = customer.get("send_target") or "individual"
+    target = (customer.get("send_target") or "individual").lower()
+    enriched["send_target"] = "group" if target == "group" else "individual"
     return enriched
 
 
@@ -113,8 +115,32 @@ def _validate_and_prepare_customer(
     if not name:
         raise ValueError("Customer name is required.")
 
+    send_target = (
+        payload.get("send_target")
+        if "send_target" in payload
+        else (existing or {}).get("send_target", "individual")
+    ).strip().lower()
+    if send_target not in ("individual", "group"):
+        send_target = "individual"
+
     raw_phone = payload.get("phone") if "phone" in payload else (existing or {}).get("phone", "")
-    phone = normalize_phone(raw_phone, default_country="AU")
+    if send_target == "group" and not str(raw_phone or "").strip():
+        phone = ""
+    else:
+        phone = normalize_phone(raw_phone, default_country="AU")
+
+    group_name = (
+        payload.get("whatsapp_group_name")
+        if "whatsapp_group_name" in payload
+        else (existing or {}).get("whatsapp_group_name", "")
+    ).strip()
+    group_link = (
+        payload.get("whatsapp_group_link")
+        if "whatsapp_group_link" in payload
+        else (existing or {}).get("whatsapp_group_link", "")
+    ).strip()
+    if send_target == "group" and not group_name and not group_link:
+        raise ValueError("WhatsApp Group Name (or Group Link) is required for Group reminders.")
 
     frequency = (
         payload.get("frequency") if "frequency" in payload else (existing or {}).get("frequency", "weekly")
@@ -162,14 +188,6 @@ def _validate_and_prepare_customer(
     if status not in ("active", "paused", "completed"):
         status = "active"
 
-    send_target = (
-        payload.get("send_target")
-        if "send_target" in payload
-        else (existing or {}).get("send_target", "individual")
-    ).strip().lower()
-    if send_target not in ("individual", "group", "both"):
-        send_target = "individual"
-
     next_run_at = None
     if status == "active":
         next_run_at = compute_next_run_utc(
@@ -204,16 +222,8 @@ def _validate_and_prepare_customer(
         "rent_amount": rent_amount,
         "currency": "AUD",
         "send_target": send_target,
-        "whatsapp_group_name": (
-            payload.get("whatsapp_group_name")
-            if "whatsapp_group_name" in payload
-            else (existing or {}).get("whatsapp_group_name", "")
-        ).strip(),
-        "whatsapp_group_link": (
-            payload.get("whatsapp_group_link")
-            if "whatsapp_group_link" in payload
-            else (existing or {}).get("whatsapp_group_link", "")
-        ).strip(),
+        "whatsapp_group_name": group_name,
+        "whatsapp_group_link": group_link,
         "frequency": frequency,
         "send_time": send_time,
         "day_of_week": day_of_week,

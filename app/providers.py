@@ -43,7 +43,7 @@ def send_via_ntfy(
             error="ntfy topic is not set. Enter a secret topic name in Settings.",
         )
 
-    wa_url = build_wa_me_url(phone, message)
+    wa_url = build_wa_me_url(phone, message) if phone else ""
     send_target = (customer.get("send_target") or "individual") if customer else "individual"
     group_name = (customer.get("whatsapp_group_name") or "").strip() if customer else ""
     group_link = (customer.get("whatsapp_group_link") or "").strip() if customer else ""
@@ -52,21 +52,18 @@ def send_via_ntfy(
         amt = format_amount(customer.get("rent_amount", 0), customer.get("currency", "AUD"))
         car_parts = [customer.get("car_model") or "", customer.get("rego") or ""]
         car = " · ".join(p for p in car_parts if p) or "Rental Car"
-        target_tag = {
-            "individual": "Individual",
-            "group": f"Group: {group_name or 'WhatsApp Group'}",
-            "both": f"Individual + Group ({group_name or 'Group'})",
-        }.get(send_target, "Individual")
+        target_tag = f"Group: {group_name or 'WhatsApp Group'}" if send_target == "group" else "Individual"
         title = f"Rent Due ({target_tag}): {customer.get('name', 'Customer')} ({amt})"
-        body = f"{car} ({phone})\nOpen dashboard to send ({target_tag})."
+        contact = phone or (group_name or "WhatsApp Group")
+        body = f"{car} ({contact})\nOpen dashboard to send ({target_tag})."
     else:
         title = "Rent Reminders Test Alert"
         body = message
 
     actions = []
-    if send_target in ("individual", "both"):
+    if send_target != "group" and wa_url:
         actions.append(f"view, WhatsApp Chat, {wa_url}")
-    if group_link and send_target in ("group", "both"):
+    if group_link and send_target == "group":
         actions.append(f"view, Open Group, {group_link}")
     if app_url:
         actions.append(f"view, Open Dashboard, {app_url}")
@@ -82,7 +79,7 @@ def send_via_ntfy(
         headers["Click"] = app_url
     elif send_target == "group" and group_link:
         headers["Click"] = group_link
-    else:
+    elif wa_url:
         headers["Click"] = wa_url
     if token:
         headers["Authorization"] = f"Bearer {token}"

@@ -94,7 +94,7 @@ def dispatch_customer_reminder(
     log_entry = db.add_message_log(
         customer_id=customer["id"],
         customer_name=customer["name"],
-        phone=customer["phone"],
+        phone=customer["phone"] or customer.get("whatsapp_group_name") or "WhatsApp Group",
         provider=result.provider,
         trigger_type=trigger_type,
         message_body=message_body,

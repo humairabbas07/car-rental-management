@@ -352,13 +352,13 @@ def test_licence_group_target_and_login_back_fix(tmp_path):
             "/api/customers",
             json={
                 "name": "Jack Ryan",
-                "phone": "0412 999 888",
+                "phone": "",
                 "driver_licence": "nsw 99887766",
                 "licence_expiry": "2028-06-30",
                 "car_model": "Kia Cerato",
                 "rego": "kia123",
                 "rent_amount": 275,
-                "send_target": "both",
+                "send_target": "group",
                 "whatsapp_group_name": "Cerato KIA123",
                 "whatsapp_group_link": "https://chat.whatsapp.com/AbCdEf123",
                 "frequency": "weekly",
@@ -369,7 +369,9 @@ def test_licence_group_target_and_login_back_fix(tmp_path):
         assert created.status_code == 201
         cust = created.get_json()["customer"]
         assert cust["driver_licence"] == "NSW 99887766"
-        assert cust["send_target"] == "both"
+        assert cust["send_target"] == "group"
+        assert cust["phone"] == ""
+        assert cust["wa_me_url"] == ""
         assert cust["whatsapp_group_name"] == "Cerato KIA123"
 
 
