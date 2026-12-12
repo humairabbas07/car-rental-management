@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from app import db
-from app.providers import SendResult, send_whatsapp_message
+from app.providers import SendResult, send_via_group_webhook, send_whatsapp_message
 from app.scheduling import compute_next_run_utc, render_message
 
 logger = logging.getLogger(__name__)
@@ -41,18 +41,50 @@ def dispatch_customer_reminder(
     """Render, send, log, and optionally advance the next scheduled run for a customer."""
     settings = db.get_all_settings(db_path=db_path, mask_secrets=False)
     message_body = render_message(customer, settings)
-    result: SendResult = send_whatsapp_message(
-        phone=customer["phone"],
-        message=message_body,
-        settings=settings,
-        customer=customer,
-        force_provider=force_provider,
-    )
+    send_target = (customer.get("send_target") or "individual").lower()
+    active_provider = (force_provider or settings.get("provider") or "dry_run").strip().lower()
+    has_group_webhook = bool((settings.get("group_webhook_url") or "").strip())
+
+    # Individual or ntfy/dry_run dispatch
+    if send_target == "group" and active_provider in ("meta_cloud", "twilio"):
+        if has_group_webhook:
+            result = send_via_group_webhook(customer, message_body, settings)
+        else:
+            # Official APIs cannot post to groups directly; flag for 1-tap Share/Copy in dashboard
+            result = SendResult(
+                success=True,
+                provider="manual_group",
+                external_id="queued-for-group-share",
+                simulated=False,
+            )
+    else:
+        result = send_whatsapp_message(
+            phone=customer["phone"],
+            message=message_body,
+            settings=settings,
+            customer=customer,
+            force_provider=force_provider,
+        )
+        # If target is 'both' and we have a group webhook during automated API sends, fire group webhook too
+        if send_target == "both" and active_provider in ("meta_cloud", "twilio") and has_group_webhook:
+            grp_res = send_via_group_webhook(customer, message_body, settings)
+            db.add_message_log(
+                customer_id=customer["id"],
+                customer_name=customer["name"],
+                phone=customer.get("whatsapp_group_name") or "WhatsApp Group",
+                provider=grp_res.provider,
+                trigger_type=trigger_type,
+                message_body=message_body,
+                status="sent" if grp_res.success else "failed",
+                external_id=grp_res.external_id,
+                error_message=grp_res.error,
+                db_path=db_path,
+            )
 
     if result.success:
         if result.simulated:
             log_status = "simulated"
-        elif result.provider == "ntfy":
+        elif result.provider in ("ntfy", "manual_group"):
             log_status = "notified"
         else:
             log_status = "sent"
@@ -78,9 +110,11 @@ def dispatch_customer_reminder(
         "last_status": log_status if result.success else f"failed: {result.error[:120]}",
     }
 
-    if result.success and trigger_type == "scheduled" and result.provider in ("ntfy", "dry_run"):
+    if result.success and trigger_type == "scheduled" and result.provider in ("ntfy", "dry_run", "manual_group"):
         updates["pending_manual_send"] = 1
-    elif result.success and result.provider in ("meta_cloud", "twilio"):
+    elif result.success and send_target == "both" and not has_group_webhook:
+        updates["pending_manual_send"] = 1
+    elif result.success and result.provider in ("meta_cloud", "twilio", "group_webhook"):
         updates["pending_manual_send"] = 0
 
     if advance_schedule:

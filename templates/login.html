@@ -18,10 +18,15 @@
     <form method="POST">
       <label class="field">
         <span>PIN / Password</span>
-        <input type="password" name="password" placeholder="Enter PIN or password" autofocus required />
+        <input type="password" name="password" inputmode="text" autocomplete="current-password" placeholder="Enter PIN or password" required />
       </label>
-      <button type="submit" class="btn btn-primary btn-block">Unlock Dashboard</button>
+      <button type="submit" class="btn btn-primary btn-block" style="margin-top:12px">Unlock Dashboard</button>
     </form>
   </div>
+  <script>
+    window.addEventListener("pageshow", function (e) {
+      if (e.persisted) window.location.reload();
+    });
+  </script>
 </body>
 </html>

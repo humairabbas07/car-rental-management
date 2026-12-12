@@ -44,28 +44,44 @@ def send_via_ntfy(
         )
 
     wa_url = build_wa_me_url(phone, message)
+    send_target = (customer.get("send_target") or "individual") if customer else "individual"
+    group_name = (customer.get("whatsapp_group_name") or "").strip() if customer else ""
+    group_link = (customer.get("whatsapp_group_link") or "").strip() if customer else ""
+
     if customer:
         amt = format_amount(customer.get("rent_amount", 0), customer.get("currency", "AUD"))
         car_parts = [customer.get("car_model") or "", customer.get("rego") or ""]
         car = " · ".join(p for p in car_parts if p) or "Rental Car"
-        title = f"Rent Due: {customer.get('name', 'Customer')} ({amt})"
-        body = f"{car} ({phone})\nTap 'Send WhatsApp' to send the pre-filled reminder."
+        target_tag = {
+            "individual": "Individual",
+            "group": f"Group: {group_name or 'WhatsApp Group'}",
+            "both": f"Individual + Group ({group_name or 'Group'})",
+        }.get(send_target, "Individual")
+        title = f"Rent Due ({target_tag}): {customer.get('name', 'Customer')} ({amt})"
+        body = f"{car} ({phone})\nOpen dashboard to send ({target_tag})."
     else:
         title = "Rent Reminders Test Alert"
         body = message
 
-    actions = f"view, Send WhatsApp, {wa_url}"
+    actions = []
+    if send_target in ("individual", "both"):
+        actions.append(f"view, WhatsApp Chat, {wa_url}")
+    if group_link and send_target in ("group", "both"):
+        actions.append(f"view, Open Group, {group_link}")
     if app_url:
-        actions = f"{actions}; view, Open Dashboard, {app_url}"
+        actions.append(f"view, Open Dashboard, {app_url}")
 
     headers: Dict[str, str] = {
         "Title": title,
         "Priority": "high",
         "Tags": "car,money_with_wings",
-        "Actions": actions,
     }
+    if actions:
+        headers["Actions"] = "; ".join(actions)
     if app_url:
         headers["Click"] = app_url
+    elif send_target == "group" and group_link:
+        headers["Click"] = group_link
     else:
         headers["Click"] = wa_url
     if token:
@@ -195,6 +211,41 @@ def send_via_twilio(phone: str, message: str, settings: Dict[str, Any]) -> SendR
         return SendResult(success=False, provider="twilio", error=str(err))
     except requests.RequestException as exc:
         return SendResult(success=False, provider="twilio", error=str(exc))
+
+
+def send_via_group_webhook(
+    customer: Dict[str, Any],
+    message: str,
+    settings: Dict[str, Any],
+) -> SendResult:
+    webhook_url = (settings.get("group_webhook_url") or "").strip()
+    if not webhook_url:
+        return SendResult(
+            success=False,
+            provider="group_webhook",
+            error="No Group Webhook URL configured in Settings.",
+        )
+    payload = {
+        "customer_id": customer.get("id"),
+        "customer_name": customer.get("name"),
+        "phone": customer.get("phone"),
+        "rego": customer.get("rego"),
+        "car_model": customer.get("car_model"),
+        "group_name": customer.get("whatsapp_group_name") or "",
+        "group_link": customer.get("whatsapp_group_link") or "",
+        "message": message,
+    }
+    try:
+        resp = requests.post(webhook_url, json=payload, timeout=15)
+        if 200 <= resp.status_code < 300:
+            return SendResult(success=True, provider="group_webhook", external_id=f"http-{resp.status_code}")
+        return SendResult(
+            success=False,
+            provider="group_webhook",
+            error=resp.text[:200] or f"HTTP {resp.status_code}",
+        )
+    except requests.RequestException as exc:
+        return SendResult(success=False, provider="group_webhook", error=str(exc))
 
 
 def send_whatsapp_message(

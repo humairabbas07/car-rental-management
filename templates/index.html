@@ -22,7 +22,7 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button class="btn btn-primary btn-sm" id="topAddBtn">+ Add Customer</button>
+        <button class="btn btn-primary btn-sm" id="topAddBtn">+ Add Client</button>
         {% if password_protected %}
           <a href="/logout" class="btn btn-sm">Lock</a>
         {% endif %}
@@ -31,8 +31,9 @@
 
     <nav class="desktop-nav">
       <button class="nav-pill active" data-tab="rentals">Rentals</button>
+      <button class="nav-pill" data-tab="finance">Cars &amp; Finance</button>
       <button class="nav-pill" data-tab="logs">Message Log</button>
-      <button class="nav-pill" data-tab="settings">WhatsApp & Settings</button>
+      <button class="nav-pill" data-tab="settings">WhatsApp &amp; Settings</button>
     </nav>
 
     <div id="modeBanner" class="banner hidden"></div>
@@ -45,7 +46,7 @@
           <div class="stat-value" id="statActive">0</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Due Within 24h</div>
+          <div class="stat-label">Due Now / 24h</div>
           <div class="stat-value" id="statDueSoon">0</div>
         </div>
         <div class="stat-card">
@@ -53,13 +54,13 @@
           <div class="stat-value" id="statWeeklyTotal">$0</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Sent / Failed (Recent)</div>
+          <div class="stat-label">Sent / Failed</div>
           <div class="stat-value" id="statSentFailed">0 / 0</div>
         </div>
       </div>
 
       <div class="toolbar">
-        <input id="searchInput" class="search-input" type="search" placeholder="Search name, phone, car or rego..." />
+        <input id="searchInput" class="search-input" type="search" placeholder="Search name, licence, phone, car or rego..." />
         <div class="filter-row">
           <button class="chip active" data-filter="all">All</button>
           <button class="chip" data-filter="due" id="dueFilterChip">Due Now</button>
@@ -69,6 +70,54 @@
       </div>
 
       <div id="customersList" class="cards-list"></div>
+    </section>
+
+    <!-- TAB: CARS & FINANCE -->
+    <section id="tab-finance" class="hidden">
+      <div class="stats-grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="stat-card">
+          <div class="stat-label">Rent Revenue</div>
+          <div class="stat-value profit-pos" id="finRevenue">$0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Car Expenses</div>
+          <div class="stat-value profit-neg" id="finExpenses">$0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Net Profit</div>
+          <div class="stat-value" id="finNet">$0</div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="filter-row">
+          <button class="chip active" data-period="all">All Time</button>
+          <button class="chip" data-period="month">This Month</button>
+          <button class="chip" data-period="30d">Last 30d</button>
+          <button class="chip" data-period="year">This Year</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-danger btn-sm" id="addExpenseBtn" type="button">+ Add Expense</button>
+          <button class="btn btn-primary btn-sm" id="addPaymentBtn" type="button">+ Log Rent</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Each Car: Expenses vs Rent Revenue</h2>
+        <div id="carsFinanceList" class="cards-list"></div>
+      </div>
+
+      <div class="panel">
+        <div class="toolbar" style="margin-bottom:10px">
+          <h2 style="margin:0">Recent Expenses &amp; Rent Payments</h2>
+          <div class="filter-row">
+            <button class="chip active" data-ledger="all">All</button>
+            <button class="chip" data-ledger="expenses">Expenses</button>
+            <button class="chip" data-ledger="payments">Rent Received</button>
+          </div>
+        </div>
+        <div id="financeLedgerList" class="cards-list"></div>
+      </div>
     </section>
 
     <!-- TAB: LOGS -->
@@ -91,7 +140,7 @@
     <section id="tab-settings" class="hidden">
       <form id="settingsForm" class="form-grid">
         <div class="panel">
-          <h2>Business & Payment Details</h2>
+          <h2>Business &amp; Payment Details</h2>
           <div class="form-grid two-col">
             <label class="field">
               <span>Business Name</span>
@@ -107,7 +156,7 @@
             </label>
           </div>
           <label class="field" style="margin-top:12px">
-            <span>Payment Details (PayID / BSB & Account)</span>
+            <span>Payment Details (PayID / BSB &amp; Account)</span>
             <textarea name="pay_details" id="setPayDetails" rows="2" placeholder="PayID: 0412 345 678 · Ref: Your Name or Rego"></textarea>
           </label>
           <div class="field" style="margin-top:12px">
@@ -135,7 +184,7 @@
               <option value="meta_cloud">Meta WhatsApp Cloud API (Official 24/7 Auto-Send)</option>
               <option value="twilio">Twilio WhatsApp API (Official 24/7 Auto-Send)</option>
             </select>
-            <small>In Free Mobile Push Alert mode, your phone gets a push notification whenever rent is due — tap it to open WhatsApp pre-filled, or use Meta/Twilio for hands-off sending.</small>
+            <small>Individual chats open directly in WhatsApp; WhatsApp Group reminders use 1-tap Share / Copy (or an optional Group Webhook bridge below).</small>
           </label>
 
           <div id="ntfyConfigBox" class="form-grid" style="margin-top:14px">
@@ -143,14 +192,14 @@
               <div style="font-size:13px;line-height:1.5;color:#cbd5e1">
                 <strong>2-Step Phone Setup (Free):</strong><br/>
                 1. Install the free <strong>ntfy</strong> app on iPhone or Android.<br/>
-                2. Enter a secret topic name below, subscribe to that exact topic in the ntfy app, and tap <em>Save Settings</em>.
+                2. Tap <em>Generate</em> for a private topic, subscribe to that exact topic in the ntfy app, and tap <em>Save Settings</em>.
               </div>
             </div>
             <div class="form-grid two-col">
               <label class="field">
                 <span>Secret ntfy Topic *</span>
                 <div style="display:flex;gap:8px">
-                  <input name="ntfy_topic" id="setNtfyTopic" placeholder="e.g. aus-rent-a8f3k2" />
+                  <input name="ntfy_topic" id="setNtfyTopic" placeholder="e.g. aus-rent-..." />
                   <button type="button" class="btn btn-sm" id="genTopicBtn">Generate</button>
                 </div>
               </label>
@@ -161,11 +210,11 @@
             </div>
             <div class="form-grid two-col">
               <label class="field">
-                <span>Dashboard URL (for tap-to-open from notification)</span>
+                <span>Dashboard URL (tap-to-open from alert)</span>
                 <input name="ntfy_app_url" id="setNtfyAppUrl" placeholder="https://your-app.onrender.com" />
               </label>
               <label class="field">
-                <span>ntfy Access Token (Optional, private servers only)</span>
+                <span>ntfy Access Token (Optional)</span>
                 <input type="password" name="ntfy_token" id="setNtfyToken" placeholder="Leave blank for ntfy.sh" />
               </label>
             </div>
@@ -194,7 +243,7 @@
                 </select>
               </label>
               <label class="field">
-                <span>Meta Template Name & Language</span>
+                <span>Meta Template Name &amp; Language</span>
                 <div style="display:flex;gap:8px">
                   <input name="meta_template_name" id="setMetaTemplateName" placeholder="rent_reminder" />
                   <input name="meta_template_lang" id="setMetaTemplateLang" placeholder="en_AU" style="max-width:110px" />
@@ -220,6 +269,11 @@
             </label>
           </div>
 
+          <label class="field" style="margin-top:14px">
+            <span>Optional Group Webhook URL (Advanced: WAHA / Evolution API / n8n)</span>
+            <input name="group_webhook_url" id="setGroupWebhook" placeholder="Leave blank for 1-tap Share / Copy to WhatsApp Group" />
+          </label>
+
           <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">
             <button type="submit" class="btn btn-primary">Save Settings</button>
           </div>
@@ -242,9 +296,9 @@
       <span class="nav-ico">🚗</span>
       <span>Rentals</span>
     </button>
-    <button id="mobileAddBtn" type="button">
-      <span class="nav-ico">➕</span>
-      <span>Add</span>
+    <button data-tab="finance">
+      <span class="nav-ico">💰</span>
+      <span>Finance</span>
     </button>
     <button data-tab="logs">
       <span class="nav-ico">📜</span>
@@ -279,6 +333,17 @@
 
         <div class="form-grid two-col">
           <label class="field">
+            <span>Driving Licence Number</span>
+            <input id="custLicence" placeholder="e.g. NSW 12345678" />
+          </label>
+          <label class="field">
+            <span>Licence Expiry Date</span>
+            <input id="custLicenceExpiry" type="date" />
+          </label>
+        </div>
+
+        <div class="form-grid two-col">
+          <label class="field">
             <span>Car Model</span>
             <input id="custCar" placeholder="e.g. Toyota Camry Hybrid" />
           </label>
@@ -294,6 +359,28 @@
             <input id="custAmount" type="number" step="0.01" min="0" required placeholder="280" />
           </label>
           <label class="field">
+            <span>Send Reminder To</span>
+            <select id="custSendTarget">
+              <option value="individual">Individual WhatsApp Only</option>
+              <option value="group">WhatsApp Group Only</option>
+              <option value="both">Both (Individual + Group)</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="groupOptions" class="form-grid two-col hidden">
+          <label class="field">
+            <span>WhatsApp Group Name</span>
+            <input id="custGroupName" placeholder="e.g. Camry ABC123 Group" />
+          </label>
+          <label class="field">
+            <span>Group Invite Link (Optional)</span>
+            <input id="custGroupLink" type="url" placeholder="https://chat.whatsapp.com/..." />
+          </label>
+        </div>
+
+        <div class="form-grid two-col">
+          <label class="field">
             <span>Reminder Frequency</span>
             <select id="custFrequency">
               <option value="weekly">Weekly</option>
@@ -302,6 +389,10 @@
               <option value="every_n_days">Every N Days (Custom)</option>
               <option value="once">One-Time Reminder</option>
             </select>
+          </label>
+          <label class="field">
+            <span>Send Time</span>
+            <input id="custSendTime" type="time" value="09:00" required />
           </label>
         </div>
 
@@ -333,20 +424,14 @@
           <input id="custAnchorDate" type="date" />
         </div>
 
-        <div class="form-grid two-col">
-          <label class="field">
-            <span>Send Time</span>
-            <input id="custSendTime" type="time" value="09:00" required />
-          </label>
-          <label class="field">
-            <span>Timezone</span>
-            <select id="custTimezone">
-              {% for tz_val, tz_label in timezones %}
-                <option value="{{ tz_val }}">{{ tz_label }}</option>
-              {% endfor %}
-            </select>
-          </label>
-        </div>
+        <label class="field">
+          <span>Timezone</span>
+          <select id="custTimezone">
+            {% for tz_val, tz_label in timezones %}
+              <option value="{{ tz_val }}">{{ tz_label }}</option>
+            {% endfor %}
+          </select>
+        </label>
 
         <label class="field">
           <span>Custom Message (Optional — overrides global template)</span>
@@ -361,6 +446,98 @@
         <div style="display:flex;gap:10px;margin-top:4px">
           <button type="submit" class="btn btn-primary btn-block" id="saveCustomerBtn">Save Customer</button>
         </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ADD EXPENSE MODAL -->
+  <div id="expenseModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2>Add Car Expense</h2>
+        <button type="button" class="btn btn-sm" id="closeExpenseModalBtn">Close</button>
+      </div>
+      <form id="expenseForm" class="form-grid">
+        <div class="form-grid two-col">
+          <label class="field">
+            <span>Rego *</span>
+            <input id="expRego" required placeholder="e.g. ABC123" />
+          </label>
+          <label class="field">
+            <span>Car Model</span>
+            <input id="expCarModel" placeholder="e.g. Toyota Camry" />
+          </label>
+        </div>
+        <div class="form-grid two-col">
+          <label class="field">
+            <span>Category</span>
+            <select id="expCategory">
+              <option value="Servicing">Servicing &amp; Maintenance</option>
+              <option value="Insurance/CTP">Insurance / CTP</option>
+              <option value="Rego">Rego / Pink Slip</option>
+              <option value="Tyres/Repairs">Tyres &amp; Repairs</option>
+              <option value="Tolls/Fines">Tolls / Cleaning</option>
+              <option value="Finance/Lease">Finance / Lease</option>
+              <option value="Other">Other</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Amount (AUD $) *</span>
+            <input id="expAmount" type="number" step="0.01" min="0.01" required placeholder="185.00" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Expense Date *</span>
+          <input id="expDate" type="date" required />
+        </label>
+        <label class="field">
+          <span>Notes / Receipt Description</span>
+          <input id="expDesc" placeholder="e.g. 10,000km logbook service + oil" />
+        </label>
+        <button type="submit" class="btn btn-danger btn-block">Save Car Expense</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- LOG RENT PAYMENT MODAL -->
+  <div id="paymentModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2>Log Rent Payment</h2>
+        <button type="button" class="btn btn-sm" id="closePaymentModalBtn">Close</button>
+      </div>
+      <form id="paymentForm" class="form-grid">
+        <label class="field">
+          <span>Customer (Optional)</span>
+          <select id="payCustomerSelect">
+            <option value="">-- Manual / Other Car --</option>
+          </select>
+        </label>
+        <div class="form-grid two-col">
+          <label class="field">
+            <span>Rego *</span>
+            <input id="payRego" required placeholder="e.g. ABC123" />
+          </label>
+          <label class="field">
+            <span>Car Model</span>
+            <input id="payCarModel" placeholder="e.g. Toyota Camry" />
+          </label>
+        </div>
+        <div class="form-grid two-col">
+          <label class="field">
+            <span>Amount Received (AUD $) *</span>
+            <input id="payAmount" type="number" step="0.01" min="0.01" required placeholder="280" />
+          </label>
+          <label class="field">
+            <span>Payment Date *</span>
+            <input id="payDate" type="date" required />
+          </label>
+        </div>
+        <label class="field">
+          <span>Notes</span>
+          <input id="payNotes" placeholder="e.g. PayID bank transfer" />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">Save Rent Payment</button>
       </form>
     </div>
   </div>

@@ -292,7 +292,7 @@ def test_ntfy_scheduled_alert_and_mark_sent(tmp_path):
         assert results[0]["status"] == "notified"
         assert post_mock.called
         call_kwargs = post_mock.call_args.kwargs
-        assert "Send WhatsApp" in call_kwargs["headers"]["Actions"]
+        assert "WhatsApp Chat" in call_kwargs["headers"]["Actions"]
         assert "https://wa.me/61412000111" in call_kwargs["headers"]["Actions"]
 
     after = db.get_customer(cust["id"], db_path=db_file)
@@ -326,3 +326,89 @@ def test_cron_tick_secret_and_postgres_sql_helpers(tmp_path, monkeypatch):
     assert db.is_postgres("postgresql://user:pass@db.example.com:5432/app") is True
     assert db.is_postgres(db_file) is False
     assert db._sql("postgres", "SELECT * FROM customers WHERE id = ?") == "SELECT * FROM customers WHERE id = %s"
+
+
+def test_licence_group_target_and_login_back_fix(tmp_path):
+    db_file = str(tmp_path / "feat.db")
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": db_file,
+            "START_SCHEDULER": False,
+            "APP_PASSWORD": "9988",
+        }
+    )
+    with app.test_client() as tc:
+        login_page = tc.get("/login")
+        assert login_page.status_code == 200
+        assert "no-store" in login_page.headers.get("Cache-Control", "")
+
+        tc.post("/login", data={"password": "9988"}, follow_redirects=False)
+        # Pressing Back to /login when already authenticated redirects straight to /
+        back_res = tc.get("/login", follow_redirects=False)
+        assert back_res.status_code == 302
+
+        created = tc.post(
+            "/api/customers",
+            json={
+                "name": "Jack Ryan",
+                "phone": "0412 999 888",
+                "driver_licence": "nsw 99887766",
+                "licence_expiry": "2028-06-30",
+                "car_model": "Kia Cerato",
+                "rego": "kia123",
+                "rent_amount": 275,
+                "send_target": "both",
+                "whatsapp_group_name": "Cerato KIA123",
+                "whatsapp_group_link": "https://chat.whatsapp.com/AbCdEf123",
+                "frequency": "weekly",
+                "day_of_week": 4,
+                "send_time": "09:00",
+            },
+        )
+        assert created.status_code == 201
+        cust = created.get_json()["customer"]
+        assert cust["driver_licence"] == "NSW 99887766"
+        assert cust["send_target"] == "both"
+        assert cust["whatsapp_group_name"] == "Cerato KIA123"
+
+
+def test_car_expenses_vs_rent_revenue_finance(client):
+    test_client, _ = client
+    c_res = test_client.post(
+        "/api/customers",
+        json={
+            "name": "Olivia Pope",
+            "phone": "0422 111 222",
+            "car_model": "Toyota Corolla",
+            "rego": "cor111",
+            "rent_amount": 300,
+            "frequency": "weekly",
+        },
+    )
+    cid = c_res.get_json()["customer"]["id"]
+
+    # Mark paid logs $300 rent revenue for COR111
+    assert test_client.post(f"/api/customers/{cid}/mark-paid", json={}).status_code == 200
+    # Add $120 servicing expense for COR111
+    exp_res = test_client.post(
+        "/api/expenses",
+        json={
+            "rego": "cor111",
+            "car_model": "Toyota Corolla",
+            "category": "Servicing",
+            "amount": 120,
+            "expense_date": "2026-12-12",
+            "description": "Oil filter + wiper blades",
+        },
+    )
+    assert exp_res.status_code == 201
+
+    fin_res = test_client.get("/api/finance?period=all")
+    assert fin_res.status_code == 200
+    fin = fin_res.get_json()
+    assert fin["summary"]["total_revenue"] == 300.0
+    assert fin["summary"]["total_expenses"] == 120.0
+    assert fin["summary"]["net_profit"] == 180.0
+    assert fin["cars"][0]["rego"] == "COR111"
+    assert fin["cars"][0]["net_profit"] == 180.0

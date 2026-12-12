@@ -2,12 +2,16 @@
   const state = {
     customers: [],
     logs: [],
+    finance: { summary: {}, cars: [], expenses: [], payments: [] },
     settings: {},
     filter: "all",
     search: "",
     logFilter: "",
+    financePeriod: "all",
+    ledgerFilter: "all",
     selectedDow: 4,
     activeTab: "rentals",
+    confirmArmed: {},
   };
 
   const $ = (id) => document.getElementById(id);
@@ -28,7 +32,7 @@
     clearTimeout(showToast._t);
     showToast._t = setTimeout(() => {
       el.className = "toast";
-    }, 3200);
+    }, 3400);
   }
 
   async function api(url, options = {}) {
@@ -38,7 +42,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
-      window.location.href = "/login";
+      window.location.replace("/login");
       throw new Error("Unauthorized");
     }
     if (!res.ok) {
@@ -47,18 +51,64 @@
     return data;
   }
 
+  function armOrConfirm(key, btnEl, label = "Tap again to delete") {
+    if (state.confirmArmed[key]) {
+      delete state.confirmArmed[key];
+      return true;
+    }
+    state.confirmArmed[key] = true;
+    const prevText = btnEl.textContent;
+    btnEl.textContent = label;
+    setTimeout(() => {
+      if (state.confirmArmed[key]) {
+        delete state.confirmArmed[key];
+        if (btnEl.isConnected) btnEl.textContent = prevText;
+      }
+    }, 3000);
+    return false;
+  }
+
   function switchTab(tab) {
     state.activeTab = tab;
-    ["rentals", "logs", "settings"].forEach((t) => {
+    ["rentals", "finance", "logs", "settings"].forEach((t) => {
       $(`tab-${t}`).classList.toggle("hidden", t !== tab);
     });
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
-    if (tab === "logs") {
-      loadLogs();
+    if (tab === "logs") loadLogs();
+    if (tab === "finance") loadFinance();
+  }
+
+  function openModal(modalId) {
+    const el = $(modalId);
+    if (!el.classList.contains("open")) {
+      el.classList.add("open");
+      el.setAttribute("aria-hidden", "false");
+      if (!history.state || !history.state.modal) {
+        history.pushState({ modal: modalId }, "");
+      }
     }
   }
+
+  function closeAllModals(fromPopState = false) {
+    let wasOpen = false;
+    ["customerModal", "expenseModal", "paymentModal"].forEach((id) => {
+      const el = $(id);
+      if (el && el.classList.contains("open")) {
+        el.classList.remove("open");
+        el.setAttribute("aria-hidden", "true");
+        wasOpen = true;
+      }
+    });
+    if (wasOpen && !fromPopState && history.state && history.state.modal) {
+      history.back();
+    }
+  }
+
+  window.addEventListener("popstate", () => {
+    closeAllModals(true);
+  });
 
   function renderBanner() {
     const banner = $("modeBanner");
@@ -66,7 +116,7 @@
     if (provider === "dry_run") {
       banner.className = "banner warn";
       banner.innerHTML = `
-        <span><strong>Dry-Run Mode:</strong> Reminders are simulated in Logs. Switch to <em>Free Mobile Push Alert (ntfy.sh)</em> in Settings to get free alerts on your phone, or use <em>Open in WhatsApp</em> anytime.</span>
+        <span><strong>Dry-Run Mode:</strong> Reminders are simulated in Logs. Switch to <em>Free Mobile Push Alert (ntfy.sh)</em> in Settings to get free alerts on your phone, or use <em>Open in WhatsApp</em> / <em>Share to Group</em> anytime.</span>
         <button class="btn btn-sm" type="button" id="bannerSettingsBtn">Setup Free Alerts</button>
       `;
       banner.classList.remove("hidden");
@@ -74,7 +124,7 @@
     } else if (provider === "ntfy" && !state.settings.ntfy_topic) {
       banner.className = "banner warn";
       banner.innerHTML = `
-        <span><strong>Finish ntfy Setup:</strong> Enter a secret ntfy topic in Settings so your phone receives free due-rent alerts.</span>
+        <span><strong>Finish ntfy Setup:</strong> Generate a secret ntfy topic in Settings so your phone receives free due-rent alerts.</span>
         <button class="btn btn-sm" type="button" id="bannerSettingsBtn">Add Topic</button>
       `;
       banner.classList.remove("hidden");
@@ -103,7 +153,7 @@
       if (state.filter === "paused" && c.status !== "paused") return false;
       if (state.filter === "due" && !c.is_due_soon) return false;
       if (q) {
-        const hay = `${c.name} ${c.phone} ${c.car_model} ${c.rego}`.toLowerCase();
+        const hay = `${c.name} ${c.phone} ${c.driver_licence} ${c.car_model} ${c.rego} ${c.whatsapp_group_name}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -137,6 +187,44 @@
           c.last_status && c.last_status.startsWith("failed")
             ? `<span class="badge failed">LAST SEND FAILED</span>`
             : "";
+        const target = c.send_target || "individual";
+        const targetLabel =
+          target === "group"
+            ? `GROUP${c.whatsapp_group_name ? `: ${c.whatsapp_group_name}` : ""}`
+            : target === "both"
+              ? `INDIVIDUAL + GROUP${c.whatsapp_group_name ? ` (${c.whatsapp_group_name})` : ""}`
+              : "INDIVIDUAL";
+        const targetBadge = `<span class="badge">${escapeHtml(targetLabel)}</span>`;
+
+        const licenceLine = c.driver_licence
+          ? `<div>Driving Licence: <strong>${escapeHtml(c.driver_licence)}</strong>${
+              c.licence_expiry ? ` (Exp ${escapeHtml(c.licence_expiry)})` : ""
+            }</div>`
+          : "";
+
+        const actionButtons = [];
+        if (target === "individual" || target === "both") {
+          actionButtons.push(
+            `<a class="btn btn-whatsapp" href="${escapeHtml(c.wa_me_url)}" target="_blank" rel="noopener">Open in WhatsApp</a>`
+          );
+        }
+        if (target === "group" || target === "both") {
+          actionButtons.push(
+            `<button class="btn btn-group" type="button" data-action="share_group" data-id="${c.id}">Share to Group</button>`
+          );
+        }
+        if (c.pending_manual_send) {
+          actionButtons.push(
+            `<button class="btn" type="button" data-action="mark_sent" data-id="${c.id}">Sent ✓</button>`
+          );
+        } else {
+          actionButtons.push(
+            `<button class="btn" type="button" data-action="send" data-id="${c.id}">Send Auto Now</button>`
+          );
+        }
+        actionButtons.push(
+          `<button class="btn btn-primary" type="button" data-action="paid" data-id="${c.id}">Mark Paid</button>`
+        );
 
         return `
           <article class="customer-card ${c.is_due_soon ? "due-soon" : ""} ${c.status === "paused" ? "paused" : ""}">
@@ -148,23 +236,16 @@
               <div class="amount-pill">${escapeHtml(c.amount_formatted)}</div>
             </div>
 
-            <div class="badges">${statusBadge}${readyBadge}${dueBadge}${failBadge}</div>
+            <div class="badges">${statusBadge}${readyBadge}${dueBadge}${targetBadge}${failBadge}</div>
 
             <div class="schedule-meta">
+              ${licenceLine}
               <div>Schedule: <strong>${escapeHtml(c.schedule_label)}</strong></div>
               <div>Next Reminder: <strong>${escapeHtml(c.next_run_local)}</strong></div>
               <div>Last Sent: <strong>${escapeHtml(c.last_sent_local)}</strong> · Last Paid: <strong>${escapeHtml(c.last_paid_local)}</strong></div>
             </div>
 
-            <div class="card-actions">
-              <a class="btn btn-whatsapp" href="${escapeHtml(c.wa_me_url)}" target="_blank" rel="noopener">Open in WhatsApp</a>
-              ${
-                c.pending_manual_send
-                  ? `<button class="btn" type="button" data-action="mark_sent" data-id="${c.id}">Sent ✓</button>`
-                  : `<button class="btn" type="button" data-action="send" data-id="${c.id}">Send Auto Now</button>`
-              }
-              <button class="btn btn-primary" type="button" data-action="paid" data-id="${c.id}">Mark Paid</button>
-            </div>
+            <div class="card-actions">${actionButtons.join("")}</div>
 
             <div class="card-footer-actions">
               <button class="btn btn-sm" type="button" data-action="toggle" data-id="${c.id}">
@@ -176,6 +257,109 @@
           </article>
         `;
       })
+      .join("");
+  }
+
+  function renderFinance() {
+    const fin = state.finance || {};
+    const s = fin.summary || {};
+    $("finRevenue").textContent = s.total_revenue_formatted || "$0";
+    $("finExpenses").textContent = s.total_expenses_formatted || "$0";
+    const netEl = $("finNet");
+    netEl.textContent = s.net_profit_formatted || "$0";
+    netEl.className = `stat-value ${(s.net_profit || 0) >= 0 ? "profit-pos" : "profit-neg"}`;
+
+    const carsList = $("carsFinanceList");
+    const cars = fin.cars || [];
+    if (!cars.length) {
+      carsList.innerHTML = `<div class="empty-state"><div class="muted">No cars yet. Add customers or car expenses to see Revenue vs Expenses per car.</div></div>`;
+    } else {
+      carsList.innerHTML = cars
+        .map((car) => {
+          const total = (car.revenue || 0) + (car.expenses || 0);
+          const revPct = total > 0 ? Math.round(((car.revenue || 0) / total) * 100) : 50;
+          const expPct = total > 0 ? 100 - revPct : 0;
+          const netClass = (car.net_profit || 0) >= 0 ? "profit-pos" : "profit-neg";
+          const drivers = (car.active_drivers || []).join(", ") || "No active driver";
+          return `
+            <article class="customer-card">
+              <div class="card-top">
+                <div>
+                  <h3 class="customer-name">${escapeHtml(car.car_model)}${car.rego ? ` · ${escapeHtml(car.rego)}` : ""}</h3>
+                  <div class="customer-sub">Driver: ${escapeHtml(drivers)}</div>
+                </div>
+                <div class="amount-pill ${netClass}">${escapeHtml(car.net_profit_formatted)}</div>
+              </div>
+              <div class="pl-bar-track">
+                <div class="pl-bar-rev" style="width:${revPct}%"></div>
+                <div class="pl-bar-exp" style="width:${expPct}%"></div>
+              </div>
+              <div class="schedule-meta" style="grid-template-columns:repeat(2,1fr)">
+                <div>Revenue (${car.payment_count}): <strong class="profit-pos">${escapeHtml(car.revenue_formatted)}</strong></div>
+                <div>Expenses (${car.expense_count}): <strong class="profit-neg">${escapeHtml(car.expenses_formatted)}</strong></div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-sm btn-danger" type="button" data-fin-action="add_exp" data-rego="${escapeHtml(car.rego)}" data-model="${escapeHtml(car.car_model)}">+ Expense</button>
+                <button class="btn btn-sm btn-primary" type="button" data-fin-action="add_pay" data-rego="${escapeHtml(car.rego)}" data-model="${escapeHtml(car.car_model)}">+ Rent</button>
+              </div>
+            </article>
+          `;
+        })
+        .join("");
+    }
+
+    const ledgerEl = $("financeLedgerList");
+    const items = [];
+    if (state.ledgerFilter !== "payments") {
+      (fin.expenses || []).forEach((e) =>
+        items.push({
+          kind: "expense",
+          id: e.id,
+          date: e.expense_date,
+          title: `${e.category} · ${[e.car_model, e.rego].filter(Boolean).join(" ") || "Car"}`,
+          sub: e.description || "Expense",
+          amount: `-${e.amount_formatted}`,
+          cls: "profit-neg",
+        })
+      );
+    }
+    if (state.ledgerFilter !== "expenses") {
+      (fin.payments || []).forEach((p) =>
+        items.push({
+          kind: "payment",
+          id: p.id,
+          date: p.payment_date,
+          title: `Rent · ${p.customer_name || "Customer"}${p.rego ? ` (${p.rego})` : ""}`,
+          sub: p.notes || "Rent payment",
+          amount: `+${p.amount_formatted}`,
+          cls: "profit-pos",
+        })
+      );
+    }
+    items.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+
+    if (!items.length) {
+      ledgerEl.innerHTML = `<div class="empty-state"><div class="muted">No expenses or payments recorded in this period.</div></div>`;
+      return;
+    }
+
+    ledgerEl.innerHTML = items
+      .map(
+        (it) => `
+        <article class="customer-card">
+          <div class="card-top">
+            <div>
+              <h3 class="customer-name" style="font-size:15px">${escapeHtml(it.title)}</h3>
+              <div class="customer-sub">${escapeHtml(it.date)} · ${escapeHtml(it.sub)}</div>
+            </div>
+            <div style="text-align:right">
+              <div class="amount-pill ${it.cls}" style="font-size:16px">${escapeHtml(it.amount)}</div>
+              <button class="btn btn-sm btn-danger" style="margin-top:6px" type="button" data-ledger-del="${it.kind}" data-id="${it.id}">Delete</button>
+            </div>
+          </div>
+        </article>
+      `
+      )
       .join("");
   }
 
@@ -222,6 +406,7 @@
     $("setNtfyServer").value = s.ntfy_server || "https://ntfy.sh";
     $("setNtfyAppUrl").value = s.ntfy_app_url || window.location.origin;
     $("setNtfyToken").value = s.ntfy_token || "";
+    $("setGroupWebhook").value = s.group_webhook_url || "";
     $("setMetaPhoneId").value = s.meta_phone_number_id || "";
     $("setMetaToken").value = s.meta_access_token || "";
     $("setMetaUseTemplate").value = String(s.meta_use_template || "false");
@@ -249,6 +434,13 @@
     renderStats(data.stats || {});
     renderCustomers();
     if (state.activeTab === "logs") renderLogs(state.logs);
+    if (state.activeTab === "finance") await loadFinance();
+  }
+
+  async function loadFinance() {
+    const data = await api(`/api/finance?period=${encodeURIComponent(state.financePeriod)}`);
+    state.finance = data;
+    renderFinance();
   }
 
   async function loadLogs() {
@@ -266,6 +458,11 @@
     $("intervalOptions").classList.toggle("hidden", freq !== "every_n_days");
     $("anchorOptions").classList.toggle("hidden", !["fortnightly", "every_n_days", "once"].includes(freq));
     $("anchorLabel").textContent = freq === "once" ? "Send Date" : "Start / Anchor Date";
+  }
+
+  function updateTargetUI() {
+    const target = $("custSendTarget").value;
+    $("groupOptions").classList.toggle("hidden", target === "individual");
   }
 
   function selectWeekday(dow) {
@@ -309,9 +506,14 @@
     $("custId").value = isEdit ? customer.id : "";
     $("custName").value = isEdit ? customer.name : "";
     $("custPhone").value = isEdit ? customer.phone : "";
+    $("custLicence").value = isEdit ? customer.driver_licence || "" : "";
+    $("custLicenceExpiry").value = isEdit ? customer.licence_expiry || "" : "";
     $("custCar").value = isEdit ? customer.car_model : "";
     $("custRego").value = isEdit ? customer.rego : "";
     $("custAmount").value = isEdit ? customer.rent_amount : "";
+    $("custSendTarget").value = isEdit ? customer.send_target || "individual" : "individual";
+    $("custGroupName").value = isEdit ? customer.whatsapp_group_name || "" : "";
+    $("custGroupLink").value = isEdit ? customer.whatsapp_group_link || "" : "";
     $("custFrequency").value = isEdit ? customer.frequency : "weekly";
     $("custSendTime").value = isEdit ? customer.send_time : "09:00";
     $("custDayOfMonth").value = isEdit ? customer.day_of_month : 1;
@@ -323,15 +525,68 @@
     $("custCustomMessage").value = isEdit ? customer.custom_message : "";
     selectWeekday(isEdit ? customer.day_of_week : 4);
     updateFrequencyUI();
-    $("customerModal").classList.add("open");
+    updateTargetUI();
+    openModal("customerModal");
     refreshPreview();
   }
 
-  function closeCustomerModal() {
-    $("customerModal").classList.remove("open");
+  function openExpenseModal(rego = "", carModel = "") {
+    $("expRego").value = rego;
+    $("expCarModel").value = carModel;
+    $("expAmount").value = "";
+    $("expDate").value = new Date().toISOString().slice(0, 10);
+    $("expDesc").value = "";
+    openModal("expenseModal");
   }
 
-  async function handleCardAction(action, id) {
+  function openPaymentModal(rego = "", carModel = "") {
+    const sel = $("payCustomerSelect");
+    sel.innerHTML =
+      `<option value="">-- Manual / Other Car --</option>` +
+      state.customers
+        .map(
+          (c) =>
+            `<option value="${c.id}" data-rego="${escapeHtml(c.rego)}" data-model="${escapeHtml(c.car_model)}" data-amt="${c.rent_amount}">${escapeHtml(c.name)} (${escapeHtml(c.rego || c.car_model || "Car")})</option>`
+        )
+        .join("");
+    $("payRego").value = rego;
+    $("payCarModel").value = carModel;
+    $("payAmount").value = "";
+    $("payDate").value = new Date().toISOString().slice(0, 10);
+    $("payNotes").value = "";
+    openModal("paymentModal");
+  }
+
+  async function shareToGroup(customer) {
+    const text = customer.rendered_message || "";
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch (_) {}
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Rent Reminder: ${customer.name}`,
+          text,
+        });
+        showToast("Shared message! Tap 'Sent ✓' once posted.");
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+
+    if (customer.whatsapp_group_link) {
+      window.open(customer.whatsapp_group_link, "_blank", "noopener");
+      showToast("Message copied! Paste it into the WhatsApp group.");
+    } else {
+      showToast("Message copied! Open your WhatsApp group and paste.");
+    }
+  }
+
+  async function handleCardAction(action, id, btnEl) {
     const customer = state.customers.find((c) => c.id === id);
     if (!customer) return;
 
@@ -340,8 +595,13 @@
       return;
     }
 
+    if (action === "share_group") {
+      await shareToGroup(customer);
+      return;
+    }
+
     if (action === "delete") {
-      if (!confirm(`Delete ${customer.name}?`)) return;
+      if (!armOrConfirm(`cust_${id}`, btnEl, "Confirm?")) return;
       await api(`/api/customers/${id}`, { method: "DELETE" });
       showToast("Customer deleted.");
       await loadDashboard();
@@ -356,8 +616,8 @@
     }
 
     if (action === "paid") {
-      await api(`/api/customers/${id}/mark-paid`, { method: "POST" });
-      showToast(`Marked ${customer.name} paid — next reminder scheduled.`);
+      await api(`/api/customers/${id}/mark-paid`, { method: "POST", body: JSON.stringify({}) });
+      showToast(`Logged payment for ${customer.name} & scheduled next cycle.`);
       await loadDashboard();
       return;
     }
@@ -389,16 +649,44 @@
     }
   }
 
+  function generateRandomTopic() {
+    const chars = "abcdefghijkmnpqrstuvwxyz23456789";
+    const arr = new Uint8Array(18);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(arr);
+    } else {
+      for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+    }
+    let out = "au-rent-";
+    for (let i = 0; i < arr.length; i++) out += chars[arr[i] % chars.length];
+    return out;
+  }
+
   function bindEvents() {
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
     $("topAddBtn").addEventListener("click", () => openCustomerModal());
-    $("mobileAddBtn").addEventListener("click", () => openCustomerModal());
-    $("closeModalBtn").addEventListener("click", closeCustomerModal);
-    $("customerModal").addEventListener("click", (e) => {
-      if (e.target === $("customerModal")) closeCustomerModal();
+    $("closeModalBtn").addEventListener("click", () => closeAllModals(false));
+    $("closeExpenseModalBtn").addEventListener("click", () => closeAllModals(false));
+    $("closePaymentModalBtn").addEventListener("click", () => closeAllModals(false));
+
+    ["customerModal", "expenseModal", "paymentModal"].forEach((id) => {
+      $(id).addEventListener("click", (e) => {
+        if (e.target === $(id)) closeAllModals(false);
+      });
+    });
+
+    $("addExpenseBtn").addEventListener("click", () => openExpenseModal());
+    $("addPaymentBtn").addEventListener("click", () => openPaymentModal());
+
+    $("payCustomerSelect").addEventListener("change", (e) => {
+      const opt = e.target.selectedOptions[0];
+      if (!opt || !opt.value) return;
+      $("payRego").value = opt.dataset.rego || "";
+      $("payCarModel").value = opt.dataset.model || "";
+      $("payAmount").value = opt.dataset.amt || "";
     });
 
     $("searchInput").addEventListener("input", (e) => {
@@ -411,6 +699,22 @@
         state.filter = btn.dataset.filter;
         document.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("active", b === btn));
         renderCustomers();
+      });
+    });
+
+    document.querySelectorAll("[data-period]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.financePeriod = btn.dataset.period;
+        document.querySelectorAll("[data-period]").forEach((b) => b.classList.toggle("active", b === btn));
+        loadFinance().catch((err) => showToast(err.message, true));
+      });
+    });
+
+    document.querySelectorAll("[data-ledger]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.ledgerFilter = btn.dataset.ledger;
+        document.querySelectorAll("[data-ledger]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderFinance();
       });
     });
 
@@ -427,9 +731,34 @@
     $("customersList").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-action]");
       if (!btn) return;
-      handleCardAction(btn.dataset.action, Number(btn.dataset.id)).catch((err) =>
+      handleCardAction(btn.dataset.action, Number(btn.dataset.id), btn).catch((err) =>
         showToast(err.message, true)
       );
+    });
+
+    $("carsFinanceList").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-fin-action]");
+      if (!btn) return;
+      if (btn.dataset.finAction === "add_exp") {
+        openExpenseModal(btn.dataset.rego || "", btn.dataset.model || "");
+      } else if (btn.dataset.finAction === "add_pay") {
+        openPaymentModal(btn.dataset.rego || "", btn.dataset.model || "");
+      }
+    });
+
+    $("financeLedgerList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-ledger-del]");
+      if (!btn) return;
+      const kind = btn.dataset.ledgerDel;
+      const id = Number(btn.dataset.id);
+      if (!armOrConfirm(`led_${kind}_${id}`, btn, "Confirm?")) return;
+      try {
+        await api(`/api/${kind === "expense" ? "expenses" : "payments"}/${id}`, { method: "DELETE" });
+        showToast("Entry deleted.");
+        await loadFinance();
+      } catch (err) {
+        showToast(err.message, true);
+      }
     });
 
     document.querySelectorAll("#weekdayPicker .day-btn").forEach((btn) => {
@@ -438,6 +767,8 @@
         refreshPreview();
       });
     });
+
+    $("custSendTarget").addEventListener("change", updateTargetUI);
 
     [
       "custName",
@@ -468,9 +799,14 @@
       const payload = {
         name: $("custName").value,
         phone: $("custPhone").value,
+        driver_licence: $("custLicence").value,
+        licence_expiry: $("custLicenceExpiry").value,
         car_model: $("custCar").value,
         rego: $("custRego").value,
         rent_amount: $("custAmount").value,
+        send_target: $("custSendTarget").value,
+        whatsapp_group_name: $("custGroupName").value,
+        whatsapp_group_link: $("custGroupLink").value,
         frequency: $("custFrequency").value,
         send_time: $("custSendTime").value,
         day_of_week: state.selectedDow,
@@ -488,8 +824,52 @@
           await api("/api/customers", { method: "POST", body: JSON.stringify(payload) });
           showToast("Customer added & scheduled.");
         }
-        closeCustomerModal();
+        closeAllModals(false);
         await loadDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("expenseForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api("/api/expenses", {
+          method: "POST",
+          body: JSON.stringify({
+            rego: $("expRego").value,
+            car_model: $("expCarModel").value,
+            category: $("expCategory").value,
+            amount: $("expAmount").value,
+            expense_date: $("expDate").value,
+            description: $("expDesc").value,
+          }),
+        });
+        closeAllModals(false);
+        showToast("Car expense saved.");
+        await loadFinance();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("paymentForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api("/api/payments", {
+          method: "POST",
+          body: JSON.stringify({
+            customer_id: $("payCustomerSelect").value || null,
+            rego: $("payRego").value,
+            car_model: $("payCarModel").value,
+            amount: $("payAmount").value,
+            payment_date: $("payDate").value,
+            notes: $("payNotes").value,
+          }),
+        });
+        closeAllModals(false);
+        showToast("Rent payment logged.");
+        await loadFinance();
       } catch (err) {
         showToast(err.message, true);
       }
@@ -498,8 +878,7 @@
     $("setProvider").addEventListener("change", toggleProviderBoxes);
 
     $("genTopicBtn").addEventListener("click", () => {
-      const rand = Math.random().toString(36).slice(2, 10);
-      $("setNtfyTopic").value = `au-rent-${rand}`;
+      $("setNtfyTopic").value = generateRandomTopic();
     });
 
     $("testNtfyBtn").addEventListener("click", async () => {

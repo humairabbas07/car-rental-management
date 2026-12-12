@@ -1,14 +1,16 @@
 import hmac
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional
 
+import pytz
 from flask import (
     Blueprint,
     Response,
     current_app,
     jsonify,
+    make_response,
     redirect,
     render_template,
     request,
@@ -39,7 +41,9 @@ def _db_path() -> Optional[str]:
 
 
 def _app_password() -> str:
-    return (current_app.config.get("APP_PASSWORD") or os.environ.get("APP_PASSWORD") or "").strip()
+    if "APP_PASSWORD" in current_app.config:
+        return str(current_app.config.get("APP_PASSWORD") or "").strip()
+    return (os.environ.get("APP_PASSWORD") or "").strip()
 
 
 def _is_authenticated() -> bool:
@@ -96,6 +100,7 @@ def _enrich_customer(customer: Dict[str, Any], settings: Dict[str, Any]) -> Dict
     enriched["wa_me_url"] = build_wa_me_url(customer.get("phone", ""), rendered)
     enriched["pending_manual_send"] = bool(customer.get("pending_manual_send"))
     enriched["is_due_soon"] = due_soon or enriched["pending_manual_send"]
+    enriched["send_target"] = customer.get("send_target") or "individual"
     return enriched
 
 
@@ -157,6 +162,14 @@ def _validate_and_prepare_customer(
     if status not in ("active", "paused", "completed"):
         status = "active"
 
+    send_target = (
+        payload.get("send_target")
+        if "send_target" in payload
+        else (existing or {}).get("send_target", "individual")
+    ).strip().lower()
+    if send_target not in ("individual", "group", "both"):
+        send_target = "individual"
+
     next_run_at = None
     if status == "active":
         next_run_at = compute_next_run_utc(
@@ -172,6 +185,16 @@ def _validate_and_prepare_customer(
     return {
         "name": name,
         "phone": phone,
+        "driver_licence": (
+            payload.get("driver_licence")
+            if "driver_licence" in payload
+            else (existing or {}).get("driver_licence", "")
+        ).strip().upper(),
+        "licence_expiry": (
+            payload.get("licence_expiry")
+            if "licence_expiry" in payload
+            else (existing or {}).get("licence_expiry", "")
+        ).strip(),
         "car_model": (
             payload.get("car_model") if "car_model" in payload else (existing or {}).get("car_model", "")
         ).strip(),
@@ -180,6 +203,17 @@ def _validate_and_prepare_customer(
         ).strip().upper(),
         "rent_amount": rent_amount,
         "currency": "AUD",
+        "send_target": send_target,
+        "whatsapp_group_name": (
+            payload.get("whatsapp_group_name")
+            if "whatsapp_group_name" in payload
+            else (existing or {}).get("whatsapp_group_name", "")
+        ).strip(),
+        "whatsapp_group_link": (
+            payload.get("whatsapp_group_link")
+            if "whatsapp_group_link" in payload
+            else (existing or {}).get("whatsapp_group_link", "")
+        ).strip(),
         "frequency": frequency,
         "send_time": send_time,
         "day_of_week": day_of_week,
@@ -208,16 +242,20 @@ def health() -> Any:
 @bp.route("/login", methods=["GET", "POST"])
 def login() -> Any:
     pw = _app_password()
-    if not pw:
+    if not pw or _is_authenticated():
         return redirect(url_for("main.index"))
     error = ""
     if request.method == "POST":
         submitted = (request.form.get("password") or "").strip()
         if hmac.compare_digest(submitted, pw):
+            session.permanent = True
             session["authenticated"] = True
             return redirect(request.args.get("next") or url_for("main.index"))
         error = "Incorrect PIN / password."
-    return render_template("login.html", error=error)
+    resp = make_response(render_template("login.html", error=error))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 @bp.route("/logout", methods=["GET"])
@@ -257,7 +295,6 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
-self.addEventListener('fetch', () => {});
 """
     return Response(js, mimetype="application/javascript")
 
@@ -432,13 +469,31 @@ def api_customer_mark_paid(customer_id: int) -> Any:
 
     updated = db.update_customer(customer_id, updates, db_path=db_path)
     assert updated is not None
+    payload = request.get_json(silent=True) or {}
+    paid_amount = float(payload.get("amount") if payload.get("amount") is not None else existing["rent_amount"])
+    tz_name = existing.get("timezone") or settings.get("timezone") or DEFAULT_TIMEZONE
+    local_today = datetime.now(pytz.timezone(tz_name)).date().isoformat()
+    payment_date = (payload.get("payment_date") or local_today).strip()
+
+    db.add_rent_payment(
+        {
+            "customer_id": customer_id,
+            "customer_name": existing["name"],
+            "rego": existing.get("rego") or "",
+            "car_model": existing.get("car_model") or "",
+            "amount": paid_amount,
+            "payment_date": payment_date,
+            "notes": payload.get("notes") or "Marked paid via dashboard",
+        },
+        db_path=db_path,
+    )
     db.add_message_log(
         customer_id=customer_id,
         customer_name=existing["name"],
         phone=existing["phone"],
         provider="manual_payment",
         trigger_type="mark_paid",
-        message_body=f"Marked {format_amount(existing['rent_amount'], existing['currency'])} paid; advanced next reminder.",
+        message_body=f"Marked {format_amount(paid_amount, existing['currency'])} paid; advanced next reminder.",
         status="paid",
         db_path=db_path,
     )
@@ -609,6 +664,214 @@ def api_settings_test_ntfy() -> Any:
     if not res.success:
         return jsonify({"success": False, "error": res.error}), 502
     return jsonify({"success": True, "external_id": res.external_id})
+
+
+def _period_start_date(period: str, tz_name: str) -> Optional[str]:
+    today = datetime.now(pytz.timezone(tz_name or DEFAULT_TIMEZONE)).date()
+    p = (period or "all").lower()
+    if p == "month":
+        return today.replace(day=1).isoformat()
+    if p == "30d":
+        return (today - timedelta(days=30)).isoformat()
+    if p == "year":
+        return date(today.year, 1, 1).isoformat()
+    return None
+
+
+@bp.route("/api/finance", methods=["GET"])
+@require_auth
+def api_finance() -> Any:
+    db_path = _db_path()
+    settings = db.get_all_settings(db_path=db_path, mask_secrets=False)
+    tz_name = settings.get("timezone") or DEFAULT_TIMEZONE
+    period = request.args.get("period", "all")
+    start_date = _period_start_date(period, tz_name)
+
+    customers = db.list_customers(db_path=db_path)
+    all_expenses = db.list_car_expenses(limit=500, db_path=db_path)
+    all_payments = db.list_rent_payments(limit=500, db_path=db_path)
+
+    expenses = [e for e in all_expenses if not start_date or (e.get("expense_date") or "") >= start_date]
+    payments = [p for p in all_payments if not start_date or (p.get("payment_date") or "") >= start_date]
+
+    cars: Dict[str, Dict[str, Any]] = {}
+
+    def ensure_car(rego: str, car_model: str) -> Dict[str, Any]:
+        norm_rego = (rego or "").strip().upper()
+        norm_model = (car_model or "").strip()
+        key = norm_rego or norm_model.upper() or "UNASSIGNED"
+        if key not in cars:
+            cars[key] = {
+                "key": key,
+                "rego": norm_rego,
+                "car_model": norm_model or (norm_rego if norm_rego else "Unassigned Vehicle"),
+                "active_drivers": [],
+                "revenue": 0.0,
+                "expenses": 0.0,
+                "payment_count": 0,
+                "expense_count": 0,
+            }
+        elif norm_model and cars[key]["car_model"] in ("Unassigned Vehicle", norm_rego):
+            cars[key]["car_model"] = norm_model
+        return cars[key]
+
+    for c in customers:
+        if c.get("rego") or c.get("car_model"):
+            bucket = ensure_car(c.get("rego", ""), c.get("car_model", ""))
+            if c.get("status") == "active" and c.get("name"):
+                bucket["active_drivers"].append(c["name"])
+
+    for p in payments:
+        bucket = ensure_car(p.get("rego", ""), p.get("car_model", ""))
+        bucket["revenue"] += float(p.get("amount") or 0)
+        bucket["payment_count"] += 1
+
+    for e in expenses:
+        bucket = ensure_car(e.get("rego", ""), e.get("car_model", ""))
+        bucket["expenses"] += float(e.get("amount") or 0)
+        bucket["expense_count"] += 1
+
+    car_rows: List[Dict[str, Any]] = []
+    for bucket in cars.values():
+        rev = round(bucket["revenue"], 2)
+        exp = round(bucket["expenses"], 2)
+        net = round(rev - exp, 2)
+        bucket["revenue"] = rev
+        bucket["expenses"] = exp
+        bucket["net_profit"] = net
+        bucket["revenue_formatted"] = format_amount(rev, "AUD")
+        bucket["expenses_formatted"] = format_amount(exp, "AUD")
+        bucket["net_profit_formatted"] = (
+            f"-{format_amount(abs(net), 'AUD')}" if net < 0 else format_amount(net, "AUD")
+        )
+        car_rows.append(bucket)
+
+    car_rows.sort(key=lambda r: (-(r["revenue"] + r["expenses"]), r["rego"] or r["car_model"]))
+
+    total_rev = round(sum(r["revenue"] for r in car_rows), 2)
+    total_exp = round(sum(r["expenses"] for r in car_rows), 2)
+    total_net = round(total_rev - total_exp, 2)
+
+    for e in expenses:
+        e["amount_formatted"] = format_amount(e.get("amount", 0), "AUD")
+    for p in payments:
+        p["amount_formatted"] = format_amount(p.get("amount", 0), "AUD")
+
+    return jsonify(
+        {
+            "period": period,
+            "summary": {
+                "total_revenue": total_rev,
+                "total_expenses": total_exp,
+                "net_profit": total_net,
+                "total_revenue_formatted": format_amount(total_rev, "AUD"),
+                "total_expenses_formatted": format_amount(total_exp, "AUD"),
+                "net_profit_formatted": (
+                    f"-{format_amount(abs(total_net), 'AUD')}"
+                    if total_net < 0
+                    else format_amount(total_net, "AUD")
+                ),
+            },
+            "cars": car_rows,
+            "expenses": expenses[:60],
+            "payments": payments[:60],
+        }
+    )
+
+
+@bp.route("/api/expenses", methods=["POST"])
+@require_auth
+def api_add_expense() -> Any:
+    db_path = _db_path()
+    settings = db.get_all_settings(db_path=db_path, mask_secrets=False)
+    tz_name = settings.get("timezone") or DEFAULT_TIMEZONE
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        amount = round(float(payload.get("amount") or 0), 2)
+    except (TypeError, ValueError) as exc:
+        return jsonify({"error": "Expense amount must be a valid number."}), 400
+    if amount <= 0:
+        return jsonify({"error": "Expense amount must be greater than 0."}), 400
+
+    rego = (payload.get("rego") or "").strip().upper()
+    car_model = (payload.get("car_model") or "").strip()
+    if not rego and not car_model:
+        return jsonify({"error": "Please enter a car rego or model."}), 400
+
+    local_today = datetime.now(pytz.timezone(tz_name)).date().isoformat()
+    expense = db.add_car_expense(
+        {
+            "rego": rego,
+            "car_model": car_model,
+            "category": (payload.get("category") or "Servicing").strip(),
+            "amount": amount,
+            "expense_date": (payload.get("expense_date") or local_today).strip(),
+            "description": (payload.get("description") or "").strip(),
+        },
+        db_path=db_path,
+    )
+    return jsonify({"expense": expense}), 201
+
+
+@bp.route("/api/expenses/<int:expense_id>", methods=["DELETE"])
+@require_auth
+def api_delete_expense(expense_id: int) -> Any:
+    deleted = db.delete_car_expense(expense_id, db_path=_db_path())
+    if not deleted:
+        return jsonify({"error": "Expense not found."}), 404
+    return jsonify({"deleted": True, "id": expense_id})
+
+
+@bp.route("/api/payments", methods=["POST"])
+@require_auth
+def api_add_payment() -> Any:
+    db_path = _db_path()
+    settings = db.get_all_settings(db_path=db_path, mask_secrets=False)
+    tz_name = settings.get("timezone") or DEFAULT_TIMEZONE
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        amount = round(float(payload.get("amount") or 0), 2)
+    except (TypeError, ValueError) as exc:
+        return jsonify({"error": "Payment amount must be a valid number."}), 400
+    if amount <= 0:
+        return jsonify({"error": "Payment amount must be greater than 0."}), 400
+
+    customer_id = payload.get("customer_id")
+    customer_name = (payload.get("customer_name") or "").strip()
+    rego = (payload.get("rego") or "").strip().upper()
+    car_model = (payload.get("car_model") or "").strip()
+    if customer_id:
+        cust = db.get_customer(int(customer_id), db_path=db_path)
+        if cust:
+            customer_name = customer_name or cust["name"]
+            rego = rego or cust.get("rego", "")
+            car_model = car_model or cust.get("car_model", "")
+
+    local_today = datetime.now(pytz.timezone(tz_name)).date().isoformat()
+    payment = db.add_rent_payment(
+        {
+            "customer_id": int(customer_id) if customer_id else None,
+            "customer_name": customer_name or "Manual Rent Entry",
+            "rego": rego,
+            "car_model": car_model,
+            "amount": amount,
+            "payment_date": (payload.get("payment_date") or local_today).strip(),
+            "notes": (payload.get("notes") or "").strip(),
+        },
+        db_path=db_path,
+    )
+    return jsonify({"payment": payment}), 201
+
+
+@bp.route("/api/payments/<int:payment_id>", methods=["DELETE"])
+@require_auth
+def api_delete_payment(payment_id: int) -> Any:
+    deleted = db.delete_rent_payment(payment_id, db_path=_db_path())
+    if not deleted:
+        return jsonify({"error": "Payment not found."}), 404
+    return jsonify({"deleted": True, "id": payment_id})
 
 
 @bp.route("/api/logs", methods=["GET"])

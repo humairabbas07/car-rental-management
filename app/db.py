@@ -127,10 +127,15 @@ def init_db(db_path: Optional[str] = None) -> None:
                 id {id_col},
                 name TEXT NOT NULL,
                 phone TEXT NOT NULL,
+                driver_licence TEXT NOT NULL DEFAULT '',
+                licence_expiry TEXT NOT NULL DEFAULT '',
                 car_model TEXT NOT NULL DEFAULT '',
                 rego TEXT NOT NULL DEFAULT '',
                 rent_amount {amount_col} NOT NULL DEFAULT 0,
                 currency TEXT NOT NULL DEFAULT 'AUD',
+                send_target TEXT NOT NULL DEFAULT 'individual',
+                whatsapp_group_name TEXT NOT NULL DEFAULT '',
+                whatsapp_group_link TEXT NOT NULL DEFAULT '',
                 frequency TEXT NOT NULL DEFAULT 'weekly',
                 send_time TEXT NOT NULL DEFAULT '09:00',
                 day_of_week INTEGER NOT NULL DEFAULT 4,
@@ -165,22 +170,57 @@ def init_db(db_path: Optional[str] = None) -> None:
                 created_at TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS car_expenses (
+                id {id_col},
+                rego TEXT NOT NULL DEFAULT '',
+                car_model TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'Servicing',
+                amount {amount_col} NOT NULL DEFAULT 0,
+                expense_date TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE IF NOT EXISTS rent_payments (
+                id {id_col},
+                customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+                customer_name TEXT NOT NULL DEFAULT '',
+                rego TEXT NOT NULL DEFAULT '',
+                car_model TEXT NOT NULL DEFAULT '',
+                amount {amount_col} NOT NULL DEFAULT 0,
+                payment_date TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """,
             "CREATE INDEX IF NOT EXISTS idx_customers_status_next ON customers(status, next_run_at)",
             "CREATE INDEX IF NOT EXISTS idx_logs_created ON message_logs(created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_expenses_date ON car_expenses(expense_date DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_payments_date ON rent_payments(payment_date DESC)",
         ]
         cur = conn.cursor()
         for stmt in stmts:
             cur.execute(stmt)
 
-        # Lightweight migration for existing databases missing pending_manual_send
+        # Lightweight column migrations for existing databases
+        new_customer_cols = [
+            ("pending_manual_send", "INTEGER NOT NULL DEFAULT 0"),
+            ("driver_licence", "TEXT NOT NULL DEFAULT ''"),
+            ("licence_expiry", "TEXT NOT NULL DEFAULT ''"),
+            ("send_target", "TEXT NOT NULL DEFAULT 'individual'"),
+            ("whatsapp_group_name", "TEXT NOT NULL DEFAULT ''"),
+            ("whatsapp_group_link", "TEXT NOT NULL DEFAULT ''"),
+        ]
         if backend == "sqlite":
-            cols = [r["name"] for r in _fetch_all(backend, conn, "PRAGMA table_info(customers)")]
-            if "pending_manual_send" not in cols:
-                cur.execute("ALTER TABLE customers ADD COLUMN pending_manual_send INTEGER NOT NULL DEFAULT 0")
+            cols = {r["name"] for r in _fetch_all(backend, conn, "PRAGMA table_info(customers)")}
+            for col_name, col_def in new_customer_cols:
+                if col_name not in cols:
+                    cur.execute(f"ALTER TABLE customers ADD COLUMN {col_name} {col_def}")
         else:
-            cur.execute(
-                "ALTER TABLE customers ADD COLUMN IF NOT EXISTS pending_manual_send INTEGER NOT NULL DEFAULT 0"
-            )
+            for col_name, col_def in new_customer_cols:
+                cur.execute(f"ALTER TABLE customers ADD COLUMN IF NOT EXISTS {col_name} {col_def}")
 
         now = utc_now_iso()
         for key, value in DEFAULT_SETTINGS.items():
@@ -262,19 +302,26 @@ def create_customer(data: Dict[str, Any], db_path: Optional[str] = None) -> Dict
             conn,
             """
             INSERT INTO customers (
-                name, phone, car_model, rego, rent_amount, currency,
+                name, phone, driver_licence, licence_expiry,
+                car_model, rego, rent_amount, currency,
+                send_target, whatsapp_group_name, whatsapp_group_link,
                 frequency, send_time, day_of_week, day_of_month, interval_days,
                 anchor_date, timezone, custom_message, notes, status,
                 pending_manual_send, next_run_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 data["name"],
                 data["phone"],
+                data.get("driver_licence", ""),
+                data.get("licence_expiry", ""),
                 data.get("car_model", ""),
                 data.get("rego", ""),
                 float(data.get("rent_amount", 0)),
                 data.get("currency", "AUD"),
+                data.get("send_target", "individual"),
+                data.get("whatsapp_group_name", ""),
+                data.get("whatsapp_group_link", ""),
                 data.get("frequency", "weekly"),
                 data.get("send_time", "09:00"),
                 int(data.get("day_of_week", 4)),
@@ -300,10 +347,15 @@ def update_customer(customer_id: int, data: Dict[str, Any], db_path: Optional[st
     allowed = {
         "name",
         "phone",
+        "driver_licence",
+        "licence_expiry",
         "car_model",
         "rego",
         "rent_amount",
         "currency",
+        "send_target",
+        "whatsapp_group_name",
+        "whatsapp_group_link",
         "frequency",
         "send_time",
         "day_of_week",
@@ -420,3 +472,86 @@ def list_message_logs(
             f"SELECT * FROM message_logs {where_sql} ORDER BY id DESC LIMIT ?",
             params,
         )
+
+
+def add_car_expense(data: Dict[str, Any], db_path: Optional[str] = None) -> Dict[str, Any]:
+    now = utc_now_iso()
+    with db_session(db_path) as (backend, conn):
+        exp_id = _insert_returning_id(
+            backend,
+            conn,
+            """
+            INSERT INTO car_expenses (
+                rego, car_model, category, amount, expense_date, description, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                (data.get("rego") or "").strip().upper(),
+                (data.get("car_model") or "").strip(),
+                (data.get("category") or "Other").strip(),
+                float(data.get("amount") or 0),
+                data["expense_date"],
+                (data.get("description") or "").strip(),
+                now,
+            ),
+        )
+        row = _fetch_one(backend, conn, "SELECT * FROM car_expenses WHERE id = ?", (exp_id,))
+        assert row is not None
+        return row
+
+
+def list_car_expenses(limit: int = 200, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    with db_session(db_path) as (backend, conn):
+        return _fetch_all(
+            backend,
+            conn,
+            "SELECT * FROM car_expenses ORDER BY expense_date DESC, id DESC LIMIT ?",
+            (limit,),
+        )
+
+
+def delete_car_expense(expense_id: int, db_path: Optional[str] = None) -> bool:
+    with db_session(db_path) as (backend, conn):
+        return _execute(backend, conn, "DELETE FROM car_expenses WHERE id = ?", (expense_id,)) > 0
+
+
+def add_rent_payment(data: Dict[str, Any], db_path: Optional[str] = None) -> Dict[str, Any]:
+    now = utc_now_iso()
+    with db_session(db_path) as (backend, conn):
+        pay_id = _insert_returning_id(
+            backend,
+            conn,
+            """
+            INSERT INTO rent_payments (
+                customer_id, customer_name, rego, car_model, amount, payment_date, notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                data.get("customer_id"),
+                (data.get("customer_name") or "").strip(),
+                (data.get("rego") or "").strip().upper(),
+                (data.get("car_model") or "").strip(),
+                float(data.get("amount") or 0),
+                data["payment_date"],
+                (data.get("notes") or "").strip(),
+                now,
+            ),
+        )
+        row = _fetch_one(backend, conn, "SELECT * FROM rent_payments WHERE id = ?", (pay_id,))
+        assert row is not None
+        return row
+
+
+def list_rent_payments(limit: int = 200, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    with db_session(db_path) as (backend, conn):
+        return _fetch_all(
+            backend,
+            conn,
+            "SELECT * FROM rent_payments ORDER BY payment_date DESC, id DESC LIMIT ?",
+            (limit,),
+        )
+
+
+def delete_rent_payment(payment_id: int, db_path: Optional[str] = None) -> bool:
+    with db_session(db_path) as (backend, conn):
+        return _execute(backend, conn, "DELETE FROM rent_payments WHERE id = ?", (payment_id,)) > 0

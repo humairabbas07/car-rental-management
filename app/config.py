@@ -39,6 +39,7 @@ DEFAULT_SETTINGS = {
     "ntfy_topic": os.environ.get("NTFY_TOPIC", ""),
     "ntfy_token": os.environ.get("NTFY_TOKEN", ""),
     "ntfy_app_url": os.environ.get("NTFY_APP_URL", ""),
+    "group_webhook_url": os.environ.get("GROUP_WEBHOOK_URL", ""),
     "meta_phone_number_id": os.environ.get("WHATSAPP_PHONE_NUMBER_ID", ""),
     "meta_access_token": os.environ.get("WHATSAPP_ACCESS_TOKEN", ""),
     "meta_api_version": os.environ.get("WHATSAPP_API_VERSION", "v21.0"),
