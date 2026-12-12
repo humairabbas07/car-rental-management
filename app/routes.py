@@ -361,6 +361,7 @@ def api_dashboard() -> Any:
                 "recent_failed": failed_count,
             },
             "database_backend": "postgres" if db.is_postgres(db_path) else "sqlite",
+            "ephemeral_storage": bool(os.environ.get("VERCEL") and not db.is_postgres(db_path)),
             "customers": customers,
             "logs": logs,
             "settings": masked_settings,

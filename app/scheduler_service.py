@@ -3,8 +3,6 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from apscheduler.schedulers.background import BackgroundScheduler
-
 from app import db
 from app.providers import SendResult, send_via_group_webhook, send_whatsapp_message
 from app.scheduling import compute_next_run_utc, render_message
@@ -12,7 +10,7 @@ from app.scheduling import compute_next_run_utc, render_message
 logger = logging.getLogger(__name__)
 
 _process_lock = threading.Lock()
-_scheduler: Optional[BackgroundScheduler] = None
+_scheduler: Any = None
 
 
 def _compute_following_run(customer: Dict[str, Any], from_utc: datetime) -> Optional[str]:
@@ -181,10 +179,12 @@ def process_due_reminders(db_path: Optional[str] = None) -> List[Dict[str, Any]]
     return results
 
 
-def start_scheduler(db_path: Optional[str] = None, interval_seconds: int = 30) -> BackgroundScheduler:
+def start_scheduler(db_path: Optional[str] = None, interval_seconds: int = 30) -> Any:
     global _scheduler
     if _scheduler is not None and _scheduler.running:
         return _scheduler
+    from apscheduler.schedulers.background import BackgroundScheduler
+
     scheduler = BackgroundScheduler(timezone="UTC", daemon=True)
     scheduler.add_job(
         process_due_reminders,

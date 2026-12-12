@@ -121,6 +121,14 @@
   function renderBanner() {
     const banner = $("modeBanner");
     const provider = state.settings.provider || "dry_run";
+    if (state.ephemeralStorage) {
+      banner.className = "banner warn";
+      banner.innerHTML = `
+        <span><strong>Temporary Storage Warning:</strong> Add your Neon <code>DATABASE_URL</code> in Vercel Project Settings → Environment Variables and redeploy so your customers aren't wiped on serverless restarts.</span>
+      `;
+      banner.classList.remove("hidden");
+      return;
+    }
     if (provider === "dry_run") {
       banner.className = "banner warn";
       banner.innerHTML = `
@@ -440,6 +448,7 @@
     const data = await api("/api/dashboard");
     state.customers = data.customers || [];
     state.logs = data.logs || [];
+    state.ephemeralStorage = Boolean(data.ephemeral_storage);
     populateSettings(data.settings || {});
     renderStats(data.stats || {});
     renderCustomers();

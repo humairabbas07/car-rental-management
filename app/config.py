@@ -3,7 +3,8 @@ from pathlib import Path
 from typing import List, Tuple
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data")))
+_DEFAULT_DATA_DIR = "/tmp/rental_data" if os.environ.get("VERCEL") else str(BASE_DIR / "data")
+DATA_DIR = Path(os.environ.get("DATA_DIR", _DEFAULT_DATA_DIR))
 DEFAULT_DB_PATH = str(DATA_DIR / "rental_reminders.db")
 
 DEFAULT_TIMEZONE = os.environ.get("DEFAULT_TIMEZONE", "Australia/Sydney")
