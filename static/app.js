@@ -88,11 +88,16 @@
     return `${y}-${m}-${day}`;
   }
 
+  let savedScrollY = 0;
+
   function openModal(modalId) {
     const el = $(modalId);
     if (!el.classList.contains("open")) {
+      savedScrollY = window.scrollY || 0;
+      document.body.classList.add("modal-open");
       el.classList.add("open");
       el.setAttribute("aria-hidden", "false");
+      window.scrollTo(0, 0);
       if (!history.state || !history.state.modal) {
         history.pushState({ modal: modalId }, "");
       }
@@ -109,6 +114,10 @@
         wasOpen = true;
       }
     });
+    document.body.classList.remove("modal-open");
+    if (wasOpen) {
+      window.scrollTo(0, savedScrollY);
+    }
     if (wasOpen && !fromPopState && history.state && history.state.modal) {
       history.replaceState({ page: "dashboard" }, "");
     }
